@@ -5,6 +5,8 @@ import { createProject, piecesOfSize, blocksOfPiece } from './model.js';
 import { newId } from './ids.js';
 import { renderPieceChart, renderBlockImage } from './compose.js';
 import { checkRows } from './rows.js';
+import { CODES, UNKNOWN } from './codes.js';
+import { pieceGrid, checkCounts, uncertainCells, brokenSpans } from './grid.js';
 
 export const PACK_VERSION = 2;
 
@@ -60,7 +62,7 @@ export function validateKnitpack(pack) {
       if (piece.grid != null) checkGrid(piece.grid, `${pp}.grid`, total, E, W);
       if (piece.chart != null) checkChart(piece.chart, `${pp}.chart`, images, total, E, W);
       if (piece.cable != null && !(isObj(piece.cable) && isInt(piece.cable.first) && isInt(piece.cable.every))) E(`${pp}.cable`, '需要整数 first、every');
-      if (piece.grid && piece.chart) W(pp, '同时有 grid 和 chart 时 App 显示 grid（逐针图），chart 图片不显示');
+      if (piece.grid && piece.chart) W(pp, '同时有 grid 和 chart：App 显示逐针图，图片只在「对齐图解」里看得到');
     });
   });
 
@@ -100,6 +102,18 @@ function checkGrid(g, path, total, E, W) {
   if (g.rows.length !== total) W(path, `格子 ${g.rows.length} 行，部件共 ${total} 行`);
   if (g.sides.length !== g.rows.length) W(`${path}.sides`, `长度 ${g.sides.length} 与格子行数 ${g.rows.length} 不同`);
   if (/[^RWN]/.test(g.sides)) W(`${path}.sides`, '只应包含 R、W、N');
+  const known = new Set(CODES.filter(c => c.app).map(c => c.code));
+  const odd = {};
+  for (const ch of g.rows.join('')) if (!known.has(ch)) odd[ch] = (odd[ch] || 0) + 1;
+  for (const [ch, n] of Object.entries(odd)) {
+    W(path, ch === UNKNOWN ? `${n} 格未识别` : `代码「${ch}」（${CODES.find(c => c.code === ch)?.name || '自定义'}，${n} 格）App 还不认识，会画成空格子`);
+  }
+  for (const [i, z] of (Array.isArray(g.zones) ? g.zones : []).entries()) {
+    if (!isObj(z) || !isInt(z.from) || !isInt(z.to) || !isStr(z.label)) E(`${path}.zones[${i}]`, '需要整数 from、to 和字符串 label');
+  }
+  if (g.zones != null && !Array.isArray(g.zones)) E(`${path}.zones`, '必须是数组');
+  if (g.start != null && !isInt(g.start)) E(`${path}.start`, '必须是整数');
+  if (g.edges != null && !(isObj(g.edges) && Object.values(g.edges).every(isStr))) E(`${path}.edges`, '必须是字符串字段');
   g.rows.forEach((r, i) => { if ([...r].length > g.width) W(`${path}.rows[${i}]`, `超过 width ${g.width}`); });
 }
 
@@ -159,7 +173,8 @@ export async function exportKnitpack(project, env, opts = {}) {
       out.rows = piece.rows.map(cleanRow);
       if (piece.sameAs) out.sameAs = piece.sameAs;
       Object.assign(out, extra);
-      if (piece.grid) out.grid = piece.grid;
+      const grid = pieceGrid(project, piece);
+      if (grid) out.grid = grid;
       if (blocksOfPiece(project, piece.id).some(b => b.calib)) {
         log(`拼合图解：${size.name} / ${piece.name}`);
         const img = await renderPieceChart(project, piece.id, env.raster);
@@ -245,12 +260,18 @@ export function checkProject(project) {
     if (!pieces.length) warnings.push(`尺码「${size.name}」没有部件（导出时跳过；App 要求每个尺码至少一个部件）`);
     for (const piece of pieces) {
       for (const msg of checkRows(piece.rows)) warnings.push(`${size.name}/${piece.name}: ${msg}`);
+      const bad = checkCounts(project, piece).filter(r => !r.ok && !r.accepted).map(r => r.row);
+      if (bad.length) warnings.push(`${size.name}/${piece.name}: ${bad.length} 行针数对不上：${bad.slice(0, 12).join('、')}${bad.length > 12 ? '…' : ''}`);
     }
   }
   for (const b of project.blocks) {
     if (b.kind === 'cover') continue;
     if (!b.pieceId) warnings.push(`图块「${b.label}」没有分配部件`);
     if (!b.calib) warnings.push(`图块「${b.label}」还没标定`);
+    const n = uncertainCells(b).length;
+    if (n) warnings.push(`图块「${b.label}」有 ${n} 格存疑`);
+    const broken = brokenSpans(project, b);
+    if (broken.length) warnings.push(`图块「${b.label}」有 ${broken.length} 处多格符号格数不对`);
   }
   return warnings;
 }

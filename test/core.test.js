@@ -106,3 +106,85 @@ test('真实 v2 包通过校验', { skip: !process.env.KNITPACK_SAMPLE }, () => 
   const v = core.validateKnitpack(pack);
   assert.ok(v.ok, v.errors.join('\n'));
 });
+
+// ---------- 第 2 步：逐针格子 ----------
+
+test('gridCellRect / gridCellAt 四个方向互逆', () => {
+  for (const row1 of core.ROW1_EDGES) {
+    const c = { x0: 10, y0: 20, x1: 110, y1: 70, stitches: 10, rows: 5, row1, startRow: 1 };
+    for (const [k, col] of [[1, 1], [1, 10], [5, 1], [3, 7]]) assert.deepEqual(core.gridCellAt(c, core.rectCenter(core.gridCellRect(c, k, col))), { k, col }, row1);
+  }
+});
+
+test('合成部件格子：并排、分区、正反面、针数核对', () => {
+  const p = core.createProject({ name: 't' });
+  const src = core.addSource(p, { kind: 'image', name: 'x.png', pages: [{ w: 200, h: 100 }] });
+  const z = core.addSize(p, { name: 'M' });
+  const piece = core.addPiece(p, { sizeId: z.id, name: '领肩', unit: '圈' });
+  const mk = (label, stitches, rows) => {
+    const b = core.addBlock(p, { sourceId: src.id, page: 1, rect: { x: 0, y: 0, w: 50, h: 50 }, pieceId: piece.id, label });
+    core.calibrateBlock(b, { stitches, rows: rows.length });
+    b.grid = core.emptyGrid(b.calib);
+    rows.forEach((r, i) => core.setRowCells(b, i + 1, r));
+    return b;
+  };
+  const a = mk('左', 4, [' kk ', 'MkkM', 'kO/k']), b = mk('右', 3, ['kkk', 'kkk', 'k/k']);
+  const g = core.composeGrid(p, piece).grid;
+  assert.deepEqual(g.rows, [' kk kkk', 'MkkMkkk', 'kO/kk/k']);
+  assert.equal(g.sides, 'NNN');
+  assert.deepEqual(g.zones, [{ from: 0, to: 3, label: '左' }, { from: 4, to: 6, label: '右' }]);
+  assert.deepEqual(core.checkCounts(p, piece).map(r => r.ok), [true, true, false]); // 第 3 圈右边少一针没画
+  core.setSides(piece, 1, 2, 'alt');
+  assert.equal(core.composeGrid(p, piece).grid.sides, 'RWN');
+  core.orderBlocks(p, piece.id, [b.id, a.id]);
+  assert.equal(core.composeGrid(p, piece).grid.rows[0], 'kkk kk ');
+  assert.equal(core.replaceCells(a, 1, 3, 'k', 'p'), 6);
+  core.calibrateBlock(a, { stitches: 5 }); // 改针数：格子跟着补齐，不丢
+  assert.equal(a.grid.rows[1], '?MppM');
+  piece.show = 'image';
+  assert.equal(core.pieceGrid(p, piece), null);
+});
+
+const napi = await import('@napi-rs/canvas').catch(() => null);
+test('识别合成图：横放、水印、红黑符号、图形外、三格交叉、格线吸附', { skip: !napi }, async () => {
+  const rows = ['kkpkkkkk', 'kO/kpCCC', '  \\Okkk ', '  kkMk  '].map(r => r.padEnd(8));
+  const S = 24, W = 8 * S, H = 4 * S;
+  const up = napi.createCanvas(W + 40, H + 40), u = up.getContext('2d');
+  u.fillStyle = '#fff'; u.fillRect(0, 0, up.width, up.height);
+  const paint = (ctx, code, x, y, n) => {
+    ctx.fillStyle = code === 'M' ? '#addcf5' : '#fff5f5'; ctx.fillRect(x, y, S * n, S);
+    ctx.save(); ctx.translate(x, y); ctx.strokeStyle = code === '/' ? '#f22' : '#222'; ctx.fillStyle = '#222';
+    if (code !== 'M') core.drawGlyph(ctx, code, S, S, n); ctx.restore();
+    ctx.strokeStyle = '#333'; ctx.lineWidth = 1.5; ctx.strokeRect(x, y, S * n, S);
+  };
+  rows.forEach((r, i) => core.glyphRuns(r).forEach(g => g.code !== ' ' && paint(u, g.code, 20 + g.col * S, 20 + (3 - i) * S, g.n)));
+  u.globalAlpha = 0.12; u.fillStyle = '#000'; u.fillRect(60, 10, 50, H); u.globalAlpha = 1; // 水印
+  const page = napi.createCanvas(700, 400), x = page.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 700, 400);
+  x.save(); x.translate(20 + up.height, 20); x.rotate(Math.PI / 2); x.drawImage(up, 0, 0); x.restore(); // 顺时针 90°：第 1 行到左边
+  const codes = ['k', 'p', 'O', '/', '\\', 'M', 'C'];
+  codes.forEach((c, i) => paint(x, c, 300, 20 + i * 40, c === 'C' ? 3 : 1));
+  const raster = { getPage: async () => ({ canvas: page, scale: 1 }) };
+  const p = core.createProject();
+  const src = core.addSource(p, { kind: 'image', name: 'x', pages: [{ w: 700, h: 400 }] });
+  for (const [i, c] of codes.entries()) {
+    const s = await core.addLegendSample(p, raster, { sourceId: src.id, page: 1, rect: { x: 296, y: 17 + i * 40, w: (c === 'C' ? 3 : 1) * S + 9, h: S + 8 }, code: c });
+    assert.ok(Math.abs(s.rect.x - 300) < 2 && Math.abs(s.rect.h - S) < 3, '样本框收紧到格子边');
+  }
+  const b = core.addBlock(p, { sourceId: src.id, page: 1, rect: { x: 0, y: 0, w: 280, h: 300 } });
+  core.calibrateBlock(b, { corners: [{ x: 42, y: 39 }, { x: 42 + H - 3, y: 41 + W }], stitches: 7, rows: 5, row1: 'left' });
+  const snap = await core.snapCalib(raster, src, 1, b.calib);
+  assert.deepEqual([snap.stitches, snap.rows], [8, 4]);
+  core.calibrateBlock(b, snap);
+  await core.recognizeBlock(p, b, raster);
+  assert.deepEqual(b.grid.rows, rows);
+  core.setCells(b, 1, 1, 'p');
+  await core.recognizeBlock(p, b, raster);
+  assert.equal(b.grid.rows[0][0], 'p', '人工改过的格子保留');
+});
+
+test('App 不认识的代码、未识别的格子会提醒', () => {
+  const pack = { format: 'knitpack', version: 2, id: 'x', name: 'n', author: '', gauge: '', images: {}, sizes: [{ name: 'M', pieces: [{ name: 'a', unit: '行', notes: [], rows: [{ from: 1, to: 1, text: 't', tags: [] }], grid: { width: 4, rows: ['kCCC'], sides: 'R' } }] }] };
+  const v = core.validateKnitpack(pack);
+  assert.ok(v.ok && v.warnings.some(w => w.includes('「C」')));
+});

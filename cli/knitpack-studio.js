@@ -27,6 +27,27 @@ const HELP = `knitpack-studio <命令> [参数]   （详见 README「命令行�
                                         [--direction rtl|ltr|alt-rtl|alt-ltr] [--start N]
   block-preview <project.json> <图块> --out x.jpg [--no-grid]
   block-remove <project.json> <图块>
+  block-snap <project.json> <图块|--piece P>             把标定吸到格线上，按格线数出针数、行数
+  blocks-order <project.json> --piece P --order 图块,图块…  并排的图块在图上从左到右的顺序
+图例与识别（代码可以写字符或中文名，如 / 或 左上2并1；col = 转正后从左数第几格，row = 图块第几行，都从 1 起）
+  codes <project.json>                                   全部针法代码
+  code-add <project.json> --code 字符 --name 名 [--delta 加减针数] [--span 占格数]
+  legend-add <project.json> --code 代码 (--page N --rect x,y,w,h [--source S] [--rot 0|90|180|270] | --block 图块 --row k --col c) [--span n]
+  legend-list <project.json> | legend-remove <project.json> <样本id>
+  recognize <project.json> (<图块>… | --piece P) [--reset]   人工改过的格子保留，--reset 时重来
+  cells-uncertain <project.json> <图块> [--sure 6] [--limit 200]
+  cells-sheet <project.json> <图块> --out x.png [--code 代码] [--limit 120] [--all]   存疑格子的小图汇总
+  cells-show <project.json> <图块> [--from k] [--to k]
+  cells-set <project.json> <图块> --row k --col c [--n 格数] --code 代码
+  cells-set <project.json> <图块> --row k --cells 整行字符串
+  cells-replace <project.json> <图块> --from k --to k [--old 代码] --code 代码   不给 --old 时换整行
+  cells-confirm <project.json> <图块> [--code 代码]          存疑的格子都认可
+  cells-import <project.json> <图块> --file cells.json       [{row,col,n?,code}]
+  counts <project.json> --piece P [--all]                逐行针数核对
+  counts-accept <project.json> --piece P --rows 1,2,5-8
+  row-sides <project.json> --piece P --from a --to b --side R|W|N|alt|auto
+  piece-show <project.json> --piece P --mode grid|image  App 里显示逐针格子还是图片
+  grid-preview <project.json> --piece P --out x.png [--from a] [--to b] [--cell 16]
 行
   rows-generate <project.json> --piece P [--overwrite] [--no-fill]
   rows-list <project.json> --piece P
@@ -106,10 +127,242 @@ function scaleOf(opt) {
 
 function blockView(b) {
   const range = core.blockRowRange(b);
-  return { ...b, rows: range ? { from: range[0], to: range[1] } : null };
+  return { ...b, grid: b.grid ? `${b.grid.rows.length} 行` : null, rows: range ? { from: range[0], to: range[1] } : null };
 }
 
+const rasterFor = file => createNodeRaster(path.dirname(path.resolve(file)));
+
+/** --code 的写法：空格可以写 space，未识别写 ?。 */
+const codeArg = (v, p) => {
+  if (v === undefined || v === true) throw new Error('需要 --code');
+  // 也认中文名：Git Bash 会把单独的「/」改成路径，写「左上2并1」就没这个问题。
+  const named = [...core.codeTable(p).values()].find(c => c.name === v || c.short === v);
+  const c = v === 'space' || v === '' ? ' ' : named ? named.code : String(v);
+  if (c.length !== 1) throw new Error(`没有代码「${v}」（写一个字符、中文名，图形外写 space）`);
+  return c;
+};
+const knownCode = (p, v) => {
+  const c = codeArg(v, p);
+  if (c !== core.UNKNOWN && !core.codeTable(p).has(c)) throw new Error(`没有代码「${c}」，先 code-add`);
+  return c;
+};
+const int = (v, what) => { const n = Number(v); if (!Number.isInteger(n)) throw new Error(`需要整数 ${what}`); return n; };
+const gridBlock = (p, ref) => { const b = core.getBlock(p, ref); if (!b.grid) throw new Error(`图块「${b.label}」还没有格子，先 recognize`); return b; };
+const parseRows = s => String(s).split(',').flatMap(t => {
+  const [a, b = a] = t.split('-').map(Number);
+  if (!Number.isInteger(a) || !Number.isInteger(b) || b < a) throw new Error(`行号写法不对：${t}`);
+  return Array.from({ length: b - a + 1 }, (_, i) => a + i);
+});
+
 const commands = {
+  async codes(pos) {
+    const p = await load(pos[0]);
+    out([...core.codeTable(p).values()]);
+  },
+
+  async 'code-add'(pos, opt) {
+    const p = await load(pos[0]);
+    const c = core.addCode(p, { code: opt.code, name: opt.name, delta: opt.delta, span: opt.span });
+    await save(pos[0], p);
+    out(c);
+  },
+
+  async 'legend-add'(pos, opt) {
+    const p = await load(pos[0]);
+    const code = knownCode(p, opt.code);
+    let s;
+    if (opt.block) {
+      const b = core.getBlock(p, opt.block);
+      s = await core.addCellSample(p, b, int(opt.row, '--row'), int(opt.col, '--col'), code, opt.span);
+    } else {
+      const k = scaleOf(opt);
+      const [x, y, w, h] = nums(opt.rect, 4, '--rect').map(v => v / k);
+      s = await core.addLegendSample(p, await rasterFor(pos[0]), { sourceId: defaultSource(p, opt.source).id, page: Number(opt.page || 1), rect: { x, y, w, h }, code, rot: Number(opt.rot || 0), span: opt.span });
+    }
+    await save(pos[0], p);
+    out({ ...s, name: core.codeName(p, code) });
+  },
+
+  async 'legend-list'(pos) {
+    const p = await load(pos[0]);
+    out(p.legend.map(s => ({ ...s, name: core.codeName(p, s.code) })));
+  },
+
+  async 'legend-remove'(pos) {
+    const p = await load(pos[0]);
+    if (!core.removeById(p.legend, pos[1])) throw new Error(`没有样本 ${pos[1]}`);
+    await save(pos[0], p);
+    out({ legend: p.legend.length });
+  },
+
+  async 'block-snap'(pos, opt) {
+    const p = await load(pos[0]);
+    const blocks = opt.piece ? core.blocksOfPiece(p, core.getPiece(p, opt.piece).id) : pos.slice(1).map(r => core.getBlock(p, r));
+    const raster = await rasterFor(pos[0]);
+    const res = [];
+    for (const b of blocks) {
+      if (!b.calib) throw new Error(`图块「${b.label}」还没标定`);
+      const before = { stitches: b.calib.stitches, rows: b.calib.rows };
+      const snap = await core.snapCalib(raster, core.getSource(p, b.sourceId), b.page, b.calib);
+      if (snap) core.calibrateBlock(b, snap);
+      res.push({ block: b.label, found: !!snap, before, calib: b.calib, scoreX: snap?.scoreX, scoreY: snap?.scoreY });
+    }
+    await save(pos[0], p);
+    out(res);
+  },
+
+  async 'blocks-order'(pos, opt) {
+    const p = await load(pos[0]);
+    const piece = core.getPiece(p, opt.piece);
+    core.orderBlocks(p, piece.id, String(opt.order).split(',').map(r => core.getBlock(p, r.trim()).id));
+    await save(pos[0], p);
+    out(core.blocksOfPiece(p, piece.id).map(b => b.label));
+  },
+
+  async recognize(pos, opt) {
+    const p = await load(pos[0]);
+    const blocks = opt.piece ? core.blocksOfPiece(p, core.getPiece(p, opt.piece).id) : pos.slice(1).map(r => core.getBlock(p, r));
+    if (!blocks.length) throw new Error('需要图块或 --piece');
+    const raster = await rasterFor(pos[0]);
+    const res = [];
+    for (const b of blocks) {
+      const t = Date.now();
+      const r = await core.recognizeBlock(p, b, raster, { keepManual: !opt.reset });
+      res.push({ block: b.label, id: b.id, ...r, ms: Date.now() - t });
+    }
+    await save(pos[0], p);
+    out(res);
+  },
+
+  async 'cells-uncertain'(pos, opt) {
+    const p = await load(pos[0]);
+    const b = gridBlock(p, pos[1]);
+    const list = core.uncertainCells(b, Number(opt.sure || core.DEFAULT_SURE));
+    out({ total: list.length, brokenSpans: core.brokenSpans(p, b), cells: list.slice(0, Number(opt.limit || 200)).map(c => ({ row: c.k, col: c.col, code: c.code, conf: c.conf })) });
+  },
+
+  async 'cells-sheet'(pos, opt) {
+    const p = await load(pos[0]);
+    const b = gridBlock(p, pos[1]);
+    let list = opt.all
+      ? b.grid.rows.flatMap((r, i) => [...r].map((code, j) => ({ k: i + 1, col: j + 1, code })))
+      : core.uncertainCells(b, Number(opt.sure || core.DEFAULT_SURE));
+    if (opt.code !== undefined) { const c = codeArg(opt.code, p); list = list.filter(x => x.code === c); }
+    list = list.slice(0, Number(opt.limit || 120));
+    if (!list.length) { out({ cells: 0 }); return; }
+    const raster = await rasterFor(pos[0]);
+    const pg = await raster.getPage(core.getSource(p, b.sourceId), b.page);
+    const S = 96, cols = 12;
+    const canvas = await raster.createCanvas(cols * S, Math.ceil(list.length / cols) * (S + 18));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    list.forEach((c, i) => {
+      const x = (i % cols) * S, y = Math.floor(i / cols) * (S + 18);
+      core.drawCellThumb(ctx, pg, b.calib, c.k, c.col, x + 2, y + 2, S - 4);
+      ctx.fillStyle = '#c00'; ctx.font = '12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      ctx.fillText(`${c.k},${c.col} ${c.code === ' ' ? '外' : c.code}`, x + 4, y + S + 12);
+    });
+    await fs.writeFile(opt.out, await encodePng(canvas));
+    out({ out: opt.out, cells: list.length, note: '每张小图中间框内是该格（已转正），下面是 行,列 当前代码' });
+  },
+
+  async 'cells-show'(pos, opt) {
+    const p = await load(pos[0]);
+    const b = gridBlock(p, pos[1]);
+    const from = Number(opt.from || 1), to = Number(opt.to || b.grid.rows.length);
+    out(b.grid.rows.slice(from - 1, to).map((cells, i) => ({ row: from + i, pieceRow: b.calib.startRow + from + i - 1, cells, conf: b.grid.conf[from + i - 1] })));
+  },
+
+  async 'cells-set'(pos, opt) {
+    const p = await load(pos[0]);
+    const b = core.getBlock(p, pos[1]);
+    const k = int(opt.row, '--row');
+    if (opt.cells !== undefined) {
+      for (const c of new Set(String(opt.cells))) if (c !== ' ') knownCode(p, c);
+      core.setRowCells(b, k, String(opt.cells));
+    } else { gridBlock(p, pos[1]); core.setCells(b, k, int(opt.col, '--col'), knownCode(p, opt.code), Number(opt.n || 1)); }
+    await save(pos[0], p);
+    out({ row: k, cells: b.grid.rows[k - 1] });
+  },
+
+  async 'cells-import'(pos, opt) {
+    const p = await load(pos[0]);
+    const b = gridBlock(p, pos[1]);
+    const list = JSON.parse(await fs.readFile(opt.file, 'utf8'));
+    for (const c of list) core.setCells(b, int(c.row, 'row'), int(c.col, 'col'), knownCode(p, c.code), c.n || 1);
+    await save(pos[0], p);
+    out({ set: list.length, uncertain: core.uncertainCells(b).length });
+  },
+
+  async 'cells-replace'(pos, opt) {
+    const p = await load(pos[0]);
+    const b = gridBlock(p, pos[1]);
+    const from = int(opt.from, '--from');
+    const n = core.replaceCells(b, from, int(opt.to ?? from, '--to'), opt.old === undefined ? null : codeArg(opt.old, p), knownCode(p, opt.code));
+    await save(pos[0], p);
+    out({ changed: n });
+  },
+
+  async 'cells-confirm'(pos, opt) {
+    const p = await load(pos[0]);
+    const b = gridBlock(p, pos[1]);
+    const list = core.uncertainCells(b).filter(c => c.code !== core.UNKNOWN && (opt.code === undefined || c.code === codeArg(opt.code, p)));
+    core.confirmCells(b, list);
+    await save(pos[0], p);
+    out({ confirmed: list.length, uncertain: core.uncertainCells(b).length });
+  },
+
+  async counts(pos, opt) {
+    const p = await load(pos[0]);
+    const piece = core.getPiece(p, opt.piece);
+    const rows = core.checkCounts(p, piece);
+    if (!rows.length) throw new Error('这个部件还没有逐针格子');
+    const bad = rows.filter(r => !r.ok && !r.accepted);
+    out({ rows: rows.length, mismatched: bad.map(r => r.row), detail: opt.all ? rows : bad });
+  },
+
+  async 'counts-accept'(pos, opt) {
+    const p = await load(pos[0]);
+    const piece = core.getPiece(p, opt.piece);
+    piece.countOk = [...new Set([...(piece.countOk || []), ...parseRows(opt.rows)])].sort((a, b) => a - b);
+    await save(pos[0], p);
+    out({ countOk: piece.countOk });
+  },
+
+  async 'row-sides'(pos, opt) {
+    const p = await load(pos[0]);
+    const piece = core.getPiece(p, opt.piece);
+    core.setSides(piece, int(opt.from, '--from'), int(opt.to ?? opt.from, '--to'), opt.side === 'auto' ? null : opt.side);
+    await save(pos[0], p);
+    out({ sides: core.composeGrid(p, piece)?.grid.sides ?? piece.sides });
+  },
+
+  async 'piece-show'(pos, opt) {
+    const p = await load(pos[0]);
+    if (!['grid', 'image'].includes(opt.mode)) throw new Error('--mode 只能是 grid / image');
+    const piece = core.getPiece(p, opt.piece);
+    piece.show = opt.mode;
+    await save(pos[0], p);
+    out({ show: piece.show });
+  },
+
+  async 'grid-preview'(pos, opt) {
+    const p = await load(pos[0]);
+    const piece = core.getPiece(p, opt.piece);
+    const grid = core.composeGrid(p, piece)?.grid || piece.grid;
+    if (!grid) throw new Error('这个部件还没有逐针格子');
+    const cell = Number(opt.cell || 16), from = Number(opt.from || 1), to = Math.min(grid.rows.length, Number(opt.to || grid.rows.length));
+    const raster = await rasterFor(pos[0]);
+    const canvas = await raster.createCanvas(grid.width * cell + 60, (to - from + 1) * cell + 20);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    core.drawGrid(ctx, grid, p, { cell, left: 10, top: 10, from, to });
+    ctx.fillStyle = '#777'; ctx.font = '11px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (let n = from; n <= to; n++) ctx.fillText(`${grid.sides[n - 1] === 'W' ? '→' : '←'} ${n}`, grid.width * cell + 16, 10 + (to - n + 0.5) * cell);
+    await fs.writeFile(opt.out, await encodePng(canvas));
+    out({ out: opt.out, width: grid.width, rows: grid.rows.length, zones: grid.zones, sides: grid.sides });
+  },
+
   async init(pos, opt) {
     const file = pos[0];
     if (!file) throw new Error('需要工程文件路径');
@@ -376,7 +629,7 @@ const commands = {
     await fs.writeFile(file, JSON.stringify(pack));
     out({
       out: file, bytes: (await fs.stat(file)).size, warnings: r.warnings, projectWarnings: core.checkProject(p),
-      pieces: pack.sizes.flatMap(s => s.pieces.map(x => ({ size: s.name, name: x.name, rows: x.rows.length, totalRows: x.rows.at(-1)?.to ?? 0, chart: x.chart || null }))),
+      pieces: pack.sizes.flatMap(s => s.pieces.map(x => ({ size: s.name, name: x.name, rows: x.rows.length, totalRows: x.rows.at(-1)?.to ?? 0, chart: x.chart || null, grid: x.grid ? { width: x.grid.width, rows: x.grid.rows.length, zones: x.grid.zones } : null }))),
       images: Object.keys(pack.images), pdf: !!pack.pdf,
     });
   },

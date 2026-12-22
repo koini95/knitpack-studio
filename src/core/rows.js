@@ -94,9 +94,13 @@ export function defaultRowText(project, piece, n) {
   const hits = blocksAtRow(project, piece.id, n);
   if (!hits.length) return '';
   const { block, k } = hits[0];
-  const side = SIDE_TEXT[rowSide(block.calib, k)];
-  const read = READ_TEXT[rowReading(block.calib, k)];
-  const where = hits.map(h => h.block.label).join('、');
+  const own = piece.sides?.[n]; // 单独指定的正反面优先（如引返那几行）
+  const side = SIDE_TEXT[own || rowSide(block.calib, k)];
+  const dir = own === 'R' ? 'rtl' : own === 'W' ? 'ltr' : rowReading(block.calib, k);
+  const read = READ_TEXT[dir];
+  // 图块按图上从左到右排；从右往左织时，先织到的是最右边那块。
+  const names = [...new Set(hits.map(h => h.block.label))];
+  const where = (dir === 'rtl' ? names.reverse() : names).join('、');
   return `${side ? side + '，' : ''}按图解织（${where}，${read}）`;
 }
 
@@ -118,7 +122,7 @@ export function generateRowsFromBlocks(project, piece, { overwrite = false, fill
     setRows(piece.rows, n, n, {
       text: defaultRowText(project, piece, n),
       tags,
-      src: { page: block.page, quote: `${hits.map(h => `${h.block.label} 第${h.k}${piece.unit}`).join('；')}` },
+      src: { page: block.page, quote: [...new Set(hits.map(h => `${h.block.label} 第${h.k}${piece.unit}`))].join('；') },
     });
     added++;
   }

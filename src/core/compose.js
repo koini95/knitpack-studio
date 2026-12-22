@@ -36,8 +36,8 @@ export function planPieceChart(project, pieceId, { pitch = 24, maxSide = 6000 } 
   return plan;
 }
 
-function layout(blocks, pitch) {
-  // 分道：按图块顺序，放进第一条行号不重叠的道；同一行号的图块（如圈织的前片、袖、后片）并排。
+/** 分道：按图块顺序，放进第一条行号不重叠的道；同一行号的图块（如圈织的前片、袖、后片）从左到右并排。 */
+export function laneBlocks(blocks) {
   const lanes = [];
   for (const b of blocks) {
     const [lo, hi] = blockRowRange(b);
@@ -45,6 +45,11 @@ function layout(blocks, pitch) {
     if (!lane) lanes.push(lane = []);
     lane.push(b);
   }
+  return lanes;
+}
+
+function layout(blocks, pitch) {
+  const lanes = laneBlocks(blocks);
   const rMin = Math.min(...blocks.map(b => blockRowRange(b)[0]));
   const rMax = Math.max(...blocks.map(b => blockRowRange(b)[1]));
   const items = [];

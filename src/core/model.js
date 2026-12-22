@@ -1,6 +1,7 @@
 // 工程（work-in-progress project）模型。与 .knitpack 分开：工程里还有原图、图块和标定，
 // 导出时才生成 .knitpack。工程本身是纯 JSON，可以存 IndexedDB、存文件、交给命令行改。
 import { newId, newPackId } from './ids.js';
+import { fitGrid, hasFullGrid } from './grid.js';
 import { normCorners, ROW1_EDGES, DIRECTIONS } from './geometry.js';
 
 export const PROJECT_KIND = 'knitpack-studio-project';
@@ -20,6 +21,11 @@ export const TAGS = ['x', 'inc', 'key'];
  *       grid：逐针格子（第 2 步符号识别产出），与 .knitpack 相同；extra：导入时带来的其他字段（chart、cable…）原样保留。
  *   blocks: [{ id, kind:'chart'|'cover', pieceId, label, sourceId, page, rect:{x,y,w,h}, calib }],
  *       page 从 1 起；calib 见 geometry.js。kind='cover' 的图块导出为封面示意图。
+ *       block.grid：识别出的逐针格子，见 grid.js；block.gridShift：上下相接时往左挪几针。
+ *   legend: [{ id, code, span, sourceId, page, rot, rect }],  图例样本，见 recognize.js
+ *   codes: [{ code, name, delta, span }],  自定义针法代码，见 codes.js
+ *   piece.sides { 行号: 'R'|'W'|'N' } 单独指定的正反面；piece.countOk [行号] 人工确认过针数的行；
+ *   piece.show 'grid'|'image'：导出后 App 里显示什么（缺省：图块都有格子就用格子）。
  *   packImages: { key: base64 }  导入的 .knitpack 里还在用的图片（没有图块的部件的 chart 图、封面图）。
  *   settings: { includePdf, pitch, maxSide, quality }
  * }
@@ -33,6 +39,8 @@ export function createProject({ name = '未命名图解', author = '', source = 
     sizes: [],
     pieces: [],
     blocks: [],
+    legend: [],
+    codes: [],
     packImages: {},
     settings: { includePdf: true, pitch: 0, maxSide: 6000, quality: 0.85 },
   };
@@ -51,6 +59,8 @@ export function upgradeProject(p) {
   p.sources ||= [];
   p.sizes ||= [];
   p.packImages ||= {};
+  p.legend ||= [];
+  p.codes ||= [];
   for (const piece of p.pieces) {
     piece.notes ||= [];
     piece.rows ||= [];
@@ -175,6 +185,7 @@ export function calibrateBlock(block, opts) {
     Object.assign(c, { x0: block.rect.x, y0: block.rect.y, x1: block.rect.x + block.rect.w, y1: block.rect.y + block.rect.h });
   }
   block.calib = c;
+  if (block.grid) fitGrid(block);
   return c;
 }
 
@@ -202,6 +213,14 @@ export function blocksOfPiece(p, pieceId) {
   return p.blocks.filter(b => b.pieceId === pieceId && b.kind !== 'cover');
 }
 
+/** 部件图块的左右顺序（并排的图块在图上从左到右）。ids 要包含部件的全部图块。 */
+export function orderBlocks(p, pieceId, ids) {
+  const mine = p.blocks.filter(b => b.pieceId === pieceId && b.kind !== 'cover');
+  if (ids.length !== mine.length || !mine.every(b => ids.includes(b.id))) throw new Error('要列出这个部件的全部图块');
+  const next = ids.map(id => mine.find(b => b.id === id));
+  p.blocks = p.blocks.map(b => mine.includes(b) ? next.shift() : b);
+}
+
 /** 工程概况（命令行 info、调试用），不含原图数据。 */
 export function summarize(p) {
   return {
@@ -212,10 +231,12 @@ export function summarize(p) {
       ...s,
       pieces: piecesOfSize(p, s.id).map(x => ({
         id: x.id, name: x.name, unit: x.unit, rows: x.rows.length, totalRows: x.rows.at(-1)?.to ?? 0,
-        grid: !!x.grid, blocks: blocksOfPiece(p, x.id).map(b => b.id),
+        grid: !!x.grid || hasFullGrid(p, x.id), blocks: blocksOfPiece(p, x.id).map(b => b.id),
       })),
     })),
-    blocks: p.blocks.map(b => ({ id: b.id, label: b.label, kind: b.kind, pieceId: b.pieceId, sourceId: b.sourceId, page: b.page, rect: b.rect, calib: b.calib })),
+    blocks: p.blocks.map(b => ({ id: b.id, label: b.label, kind: b.kind, pieceId: b.pieceId, sourceId: b.sourceId, page: b.page, rect: b.rect, calib: b.calib, grid: !!b.grid })),
+    legend: p.legend.map(s => ({ id: s.id, code: s.code, page: s.page })),
+    codes: p.codes,
     packImages: Object.keys(p.packImages),
   };
 }

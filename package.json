@@ -1,6 +1,6 @@
 {
   "name": "knitpack-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "在浏览器里把编织图解（PDF/图片）切块、标定、对行，导出 knitchart 的 .knitpack 项目包；附带共用同一核心库的命令行工具。",
   "license": "MIT",
   "type": "module",

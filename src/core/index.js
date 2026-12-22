@@ -7,3 +7,8 @@ export * from './rows.js';
 export * from './compose.js';
 export * from './knitpack.js';
 export * from './raster.js';
+export * from './codes.js';
+export * from './grid.js';
+export { readRegion, snapCalib } from './raster-read.js';
+export { addLegendSample, addCellSample, recognizeBlock, cellFeature } from './recognize.js';
+export * from './glyph.js';

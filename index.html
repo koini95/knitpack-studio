@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>knitpack Studio · 图解工程包制作</title>
   <meta name="description" content="把编织图解（PDF/图片）切块、标定、对行，导出 knitchart 的 .knitpack。纯前端，文件不离开你的浏览器。" />
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/web/style.css" />
 </head>
 <body>
@@ -18,7 +19,8 @@
       <button class="btn primary" id="export">导出 .knitpack</button>
       <button class="btn ghost" id="new-project" title="清空当前工程">新建</button>
     </div>
-    <div id="status" class="status"></div>
+    <div id="status" class="status" role="status"></div>
+    <div id="saved" class="muted tiny"></div>
   </header>
   <main id="layout">
     <aside id="sidebar"></aside>
@@ -26,21 +28,17 @@
       <div id="viewer-toolbar"></div>
       <div id="viewport">
         <div id="stage"></div>
+        <canvas id="gridlayer"></canvas>
         <div id="empty" class="empty">
-          <h2>打开一份图解开始</h2>
-          <p>支持 PDF 和图片。文件只在你的浏览器里处理，不会上传。</p>
-          <ol>
-            <li>新建尺码和部件（左侧）。</li>
-            <li>用「框选图块」在页面上框出一块图解，分配给部件。</li>
-            <li>「标定格子」：点格子区域的两个对角，填针数、行数、第 1 行在哪边、从部件第几行开始。</li>
-            <li>在右侧生成行、改文字，导出 .knitpack。</li>
-          </ol>
+          <h2>打开一份图解</h2>
+          <p>PDF 或图片，只在本机处理</p>
+          <ol><li>加尺码、部件</li><li>框选图块，点两个对角</li><li>框图例，识别符号</li><li>核对，导出</li></ol>
         </div>
       </div>
     </section>
     <aside id="inspector"></aside>
   </main>
-  <dialog id="modal"><form method="dialog"><div id="modal-body"></div><menu><button class="btn">关闭</button></menu></form></dialog>
+  <dialog id="modal"></dialog>
   <script type="module" src="./src/web/main.js"></script>
 </body>
 </html>
