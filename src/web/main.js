@@ -4,6 +4,7 @@ import { createWebRaster } from './raster-web.js';
 import { idbGet, idbSet, idbDel, idbKeys } from './store.js';
 import { $, esc, dialog, whenIdle } from './ui.js';
 import { createPanels } from './panels.js';
+import { setupTabs, currentTool } from './tabs.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -52,6 +53,7 @@ const app = {
 };
 const panels = createPanels(app);
 app.drawLayer = panels.gridPanel.drawLayer;
+const tabs = setupTabs(); // 先于恢复工程，带 #yarn 打开时马上显示手染线预览
 
 // ---------- 保存 ----------
 let saveTimer = null;
@@ -322,6 +324,7 @@ viewport.addEventListener('wheel', e => {
 
 let spaceDown = false;
 window.addEventListener('keydown', e => {
+  if (currentTool() !== 'chart') return; // 在手染线预览标签时，图解的快捷键（删除图块等）不生效
   if (e.target.matches('input, textarea, select') || $('#modal').open) return;
   if (e.code === 'Space') { spaceDown = true; e.preventDefault(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); panels.gridPanel.undoLast(); return; }
@@ -706,4 +709,4 @@ await restore();
 renderToolbar();
 refresh();
 if (state.view.sourceId) showPage(state.view.sourceId, state.view.page, true);
-window.__studio = { state, core }; // 调试 / 自动化测试用
+window.__studio = { state, core, tabs }; // 调试 / 自动化测试用

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手染线成品预览 · 片织 vs 圈织</title>
+<meta name="description" content="从绞线商品图推测织成平针片的大概样子（片织 vs 圈织）。纯前端，图片不离开你的浏览器。">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./src/yarn/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>手染线成品预览 <span class="rough-badge" title="颜色目前会比照片偏淡；颜色顺序和段长是推测">大概效果，仅供参考</span></h1>
+  <p>上传绞线（麻花状）商品图 → 在每束线上框一下 → 看织成平针片大概的样子。图片只在本机浏览器里处理，不会上传。</p>
+</header>
+
+<main class="layout">
+  <aside class="panel">
+    <section class="step">
+      <h2><span class="no">1</span>上传绞线照片</h2>
+      <label class="drop" id="dropZone">
+        <input type="file" id="fileInput" accept="image/*" multiple hidden>
+        点击选择或拖入图片（可多张，视为同一款线）
+      </label>
+      <div class="row wrap" id="sampleRow">
+        <span class="muted">试试示例：</span>
+        <button data-sample="bands3">三色段染</button>
+        <button data-sample="speckle">点染</button>
+      </div>
+      <div id="imageList" class="image-list"></div>
+    </section>
+
+    <section class="step hidden" id="markStep">
+      <h2><span class="no">2</span>标出线在哪里</h2>
+      <div id="maskStatus" class="status"></div>
+      <div class="canvas-wrap"><canvas id="maskCanvas"></canvas></div>
+      <div class="tools" role="radiogroup" aria-label="标记工具">
+        <label class="tool-main"><input type="radio" name="tool" value="box" checked> 框选一束线</label>
+        <label><input type="radio" name="tool" value="brushAdd"> 画笔补</label>
+        <label><input type="radio" name="tool" value="brushSub"> 画笔擦</label>
+        <label><input type="radio" name="tool" value="lassoAdd"> 套索加</label>
+        <label><input type="radio" name="tool" value="lassoSub"> 套索减</label>
+        <label><input type="radio" name="tool" value="dropBg"> 点背景色</label>
+        <label><input type="radio" name="tool" value="eyedrop"> 吸管加色</label>
+        <label title="照片偏黄/偏蓝时用：点一下照片里本该是白色或灰色的东西（纸标签、白墙、灰地毯）"><input type="radio" name="tool" value="wb"> 点中性色校白平衡（可选）</label>
+      </div>
+      <div id="wbStatus" class="status hidden"></div>
+      <div class="row wrap">
+        <button id="btnAuto">重新自动识别</button>
+        <button id="btnClearMask">清空重来</button>
+        <button id="btnUndoMask">撤销</button>
+        <label class="muted">画笔 <input type="range" id="brushSize" min="2" max="30" value="8"></label>
+      </div>
+      <p class="hint">灰色斜线 = 当作背景。拖一个框盖住整束线即可（多束就各框一次），程序会自己找边缘、去掉纸标签。</p>
+    </section>
+
+    <section class="step hidden" id="paletteStep">
+      <h2><span class="no">3</span>照片里的颜色</h2>
+      <div id="paletteStrip" class="palette-strip"></div>
+      <details id="paletteEdit">
+        <summary>调整颜色（照片偏色、拧起来藏住的颜色）</summary>
+        <div id="paletteList" class="palette-list"></div>
+        <p class="hint">改色块 = 整组颜色一起偏移；改占比 = 这组颜色在线上出现的多少；× = 去掉。也可以用上面的「吸管加色」在图上点一下补颜色。</p>
+      </details>
+    </section>
+  </aside>
+
+  <section class="results">
+    <div class="result-card">
+      <div class="result-head">
+        <span class="big swatch-size" title="x = 每行（片织）/ 每圈（圈织）的针数，决定颜色怎么排；y = 画多少行。范围 10–300。">演示织片
+          <input type="number" id="stitches" value="60" min="10" max="300" class="num" aria-label="每行/每圈针数"> 针 ×
+          <input type="number" id="rows" value="60" min="10" max="300" class="num" aria-label="行数"> 行
+          <span id="swatchCm" class="muted"></span></span>
+        <button id="btnAnother" class="primary">🎲 换一种可能</button>
+        <button id="btnExport">导出 PNG</button>
+        <span class="spacer"></span>
+        <span id="resultMeta" class="muted"></span>
+      </div>
+      <div id="resultEmpty" class="empty">先上传照片（或点左边的示例），并在每束线上框一下。</div>
+      <div id="resultBody" class="hidden">
+        <div class="fabric-pair">
+          <figure><figcaption>片织（来回织）</figcaption><canvas id="cvFlat"></canvas></figure>
+          <figure><figcaption>圈织（一圈圈螺旋）</figcaption><canvas id="cvRound"></canvas></figure>
+        </div>
+        <div class="wrap-strip">
+          <span class="muted">推测的一圈线（约 <b id="wrapLenOut">180</b> cm，每圈重复）：</span>
+          <canvas id="cvWrap" height="16"></canvas>
+        </div>
+        <div id="poolingInfo" class="pool"></div>
+      </div>
+      <p class="note">⚠️ 这是推测：颜色顺序、每段长度和起针位置从拧着的绞线上看不出来，所以<b>色柱（pooling）出现的具体位置无法预知</b>，「换一种可能」看看不同情况。想要准确，把绞线解开一圈量一下每段颜色，在「高级设置 → 颜色来源 → 手动实测段长」里输入。商品图的白平衡和滤镜也会让颜色有偏差。</p>
+    </div>
+
+    <details class="advanced" id="advanced">
+      <summary>高级设置</summary>
+      <div class="adv-grid">
+        <label>颜色来源 <select id="source">
+          <option value="photo" selected>按照片采样（推荐）</option>
+          <option value="variegated">按调色板：段染</option>
+          <option value="speckled">按调色板：点染</option>
+          <option value="tonal">按调色板：同色系</option>
+          <option value="gradient">按调色板：渐变</option>
+          <option value="manual">手动实测段长</option>
+        </select></label>
+        <label>一圈绞长 <input type="number" id="wrapLen" value="180" min="20" max="600" class="num"> cm</label>
+        <label>密度 <input type="number" id="gaugeSts" value="22" min="5" max="60" step="0.5" class="num"> 针 /
+          <input type="number" id="gaugeRows" value="30" min="5" max="80" step="0.5" class="num"> 行（每 10 cm）</label>
+        <label><input type="checkbox" id="ypsDirectOn"> 直接指定每针用线 <input type="number" id="ypsDirect" value="1.64" min="0.3" max="6" step="0.01" class="num"> cm</label>
+        <label>每圈长度抖动 ± <input type="number" id="jitter" value="2" min="0" max="15" step="0.5" class="num"> %</label>
+        <label>种子 <input type="number" id="seed" value="1" class="num"></label>
+        <label>撒点 <input type="checkbox" id="speckOn" checked></label>
+        <label>画法 <select id="drawStyle"><option value="fabric" selected>逼真织物</option><option value="cell">色块（看结构）</option></select></label>
+      </div>
+      <p id="ypsInfo" class="hint"></p>
+      <div id="manualBox" class="hidden">
+        <p class="hint">把绞线解开一圈，按顺序量每段颜色的长度（cm）。一圈长度 = 各段之和。</p>
+        <table class="seg-table"><thead><tr><th>颜色</th><th>长度 cm</th><th></th></tr></thead><tbody id="segBody"></tbody></table>
+        <div class="row"><button id="btnAddSeg">添加一段</button><span id="segTotal" class="muted"></span></div>
+      </div>
+    </details>
+  </section>
+</main>
+
+<!-- 核心模块（knitpack-studio/src/yarn/core，无 DOM 依赖）+ 界面 app.js，由 entry.mjs 按顺序加载 -->
+<script type="module" src="./src/yarn/entry.mjs"></script>
+</body>
+</html>

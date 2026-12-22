@@ -11,6 +11,10 @@
 <body>
   <header id="topbar">
     <div class="brand">knitpack <b>Studio</b></div>
+    <nav class="tool-tabs" role="tablist" aria-label="工具">
+      <button role="tab" id="tab-chart" data-tool="chart" aria-selected="true" aria-controls="layout">图解工程包</button>
+      <button role="tab" id="tab-yarn" data-tool="yarn" aria-selected="false" aria-controls="yarn-pane">手染线预览</button>
+    </nav>
     <div class="actions">
       <label class="btn">打开 PDF / 图片<input type="file" id="open-source" accept="application/pdf,image/*" multiple hidden /></label>
       <label class="btn">打开工程 / .knitpack<input type="file" id="open-project" accept=".json,.knitpack,application/json" hidden /></label>
@@ -22,7 +26,7 @@
     <div id="status" class="status" role="status"></div>
     <div id="saved" class="muted tiny"></div>
   </header>
-  <main id="layout">
+  <main id="layout" role="tabpanel" aria-labelledby="tab-chart">
     <aside id="sidebar"></aside>
     <section id="viewer">
       <div id="viewer-toolbar"></div>
@@ -38,6 +42,8 @@
     </section>
     <aside id="inspector"></aside>
   </main>
+  <!-- 手染线预览：独立工具，第一次切到这个标签时才加载（iframe 里的 yarn.html），切回来不会丢状态 -->
+  <section id="yarn-pane" role="tabpanel" aria-labelledby="tab-yarn" hidden></section>
   <dialog id="modal"></dialog>
   <script type="module" src="./src/web/main.js"></script>
 </body>

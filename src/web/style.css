@@ -87,3 +87,18 @@ td.cnt { white-space:nowrap; padding-top:4px; } td.cnt.bad { color:var(--warn); 
 dialog .scroll { overflow:auto; max-height:70vh; max-width:85vw; } dialog menu { display:flex; gap:8px; justify-content:flex-end; }
 dialog h3 { font-size:15px; color:var(--ink); }
 .seg { justify-self:start; } table.rows .tags label { white-space:nowrap; } table.rows th { white-space:nowrap; }
+
+/* 顶部工具标签 */
+.tool-tabs { display:flex; gap:2px; background:#f0efeb; border-radius:8px; padding:2px; flex-shrink:0; }
+.tool-tabs [role=tab] { border:0; background:transparent; font:inherit; padding:4px 12px; border-radius:6px; cursor:pointer; color:#555; white-space:nowrap; }
+.tool-tabs [role=tab][aria-selected=true] { background:#fff; color:var(--accent); font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.12); }
+.tool-tabs [role=tab]:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+body[data-tool=yarn] #topbar .actions, body[data-tool=yarn] #status, body[data-tool=yarn] #saved { display:none; }
+#yarn-pane { height:calc(100vh - 48px); }
+#yarn-pane[hidden], #layout[hidden] { display:none; }
+#yarn-frame { display:block; width:100%; height:100%; border:0; background:#f6f3ee; }
+/* 窄窗口：顶栏按钮换行，不被挤出屏幕（图解工具本身的三栏布局仍按桌面设计） */
+@media (max-width: 900px) {
+  #topbar { height:auto; min-height:48px; flex-wrap:wrap; gap:6px 10px; padding:6px 10px; }
+  #topbar .status { max-width:100%; }
+}

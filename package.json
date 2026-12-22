@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test test/core.test.js",
+    "test": "node --test test/core.test.js test/yarn.test.js",
     "cli": "node cli/knitpack-studio.js"
   },
   "engines": { "node": ">=22.13" },
