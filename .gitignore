@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.knitpack
+*.pdf
+.DS_Store

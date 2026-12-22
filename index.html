@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>knitpack Studio · 图解工程包制作</title>
+  <meta name="description" content="把编织图解（PDF/图片）切块、标定、对行，导出 knitchart 的 .knitpack。纯前端，文件不离开你的浏览器。" />
+  <link rel="stylesheet" href="./src/web/style.css" />
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">knitpack <b>Studio</b></div>
+    <div class="actions">
+      <label class="btn">打开 PDF / 图片<input type="file" id="open-source" accept="application/pdf,image/*" multiple hidden /></label>
+      <label class="btn">打开工程 / .knitpack<input type="file" id="open-project" accept=".json,.knitpack,application/json" hidden /></label>
+      <button class="btn" id="save-project" title="下载工程文件（含原图），之后可以再打开继续编辑">保存工程文件</button>
+      <button class="btn" id="check">检查</button>
+      <button class="btn primary" id="export">导出 .knitpack</button>
+      <button class="btn ghost" id="new-project" title="清空当前工程">新建</button>
+    </div>
+    <div id="status" class="status"></div>
+  </header>
+  <main id="layout">
+    <aside id="sidebar"></aside>
+    <section id="viewer">
+      <div id="viewer-toolbar"></div>
+      <div id="viewport">
+        <div id="stage"></div>
+        <div id="empty" class="empty">
+          <h2>打开一份图解开始</h2>
+          <p>支持 PDF 和图片。文件只在你的浏览器里处理，不会上传。</p>
+          <ol>
+            <li>新建尺码和部件（左侧）。</li>
+            <li>用「框选图块」在页面上框出一块图解，分配给部件。</li>
+            <li>「标定格子」：点格子区域的两个对角，填针数、行数、第 1 行在哪边、从部件第几行开始。</li>
+            <li>在右侧生成行、改文字，导出 .knitpack。</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+    <aside id="inspector"></aside>
+  </main>
+  <dialog id="modal"><form method="dialog"><div id="modal-body"></div><menu><button class="btn">关闭</button></menu></form></dialog>
+  <script type="module" src="./src/web/main.js"></script>
+</body>
+</html>
