@@ -502,7 +502,7 @@ async function doneMeaning(ctx) {
     c.numbers = Array.from({ length: len }, (_, i) => n + (up ? i : len - 1 - i));
     c.guessed = true;
     if (!edge || /没有依据/.test(v.根据)) st.issues.push(`图${c.id}（${c.piece}）没有行号，也没有写织的方向，先按第 1 行在${{ bottom: '下', top: '上', left: '左', right: '右' }[c.row1]}边。`);
-    else st.notes.push(`图${c.id} 没有行号，按「${v.根据}」定第 1 行在${where}边，请人确认。`);
+    else st.issues.push(`图${c.id}（${c.piece}）没有行号，按「${v.根据}」定第 1 行在${where}边，脚本核对不了，请确认。`);
   }
   ck.done();
   await recognize(ctx);
