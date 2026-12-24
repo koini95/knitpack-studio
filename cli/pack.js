@@ -168,7 +168,8 @@ async function askLook(ctx) {
     for (const [i, c] of st.charts.entries()) if (c.no === p.no) {
       g.strokeStyle = COLORS[i % COLORS.length]; g.lineWidth = 4;
       g.strokeRect(c.x0 * k - 3, c.y0 * k - 3, (c.x1 - c.x0) * k + 6, (c.y1 - c.y0) * k + 6);
-      tag(g, `图${c.id}`, Math.max(0, c.x0 * k - 3), Math.max(0, c.y0 * k - 38), COLORS[i % COLORS.length], 26);
+      // 标签放在框里面：放在框上方会盖住图上印的部件名。
+      tag(g, `图${c.id}`, c.x0 * k, c.y0 * k, COLORS[i % COLORS.length], 22);
     }
     for (const s of st.samples) if (s.no === p.no) {
       g.strokeStyle = '#ff7a00'; g.lineWidth = 2; g.strokeRect(s.rect.x * k - 2, s.rect.y * k - 2, s.rect.w * k + 4, s.rect.h * k + 4);
@@ -185,7 +186,7 @@ async function askLook(ctx) {
   for (const c of st.charts) {
     qs.push({
       id: `图${c.id}`, 问题: `第 ${c.no} 页图${c.id}（横 ${c.cols} 格 × 竖 ${c.rows} 格）是哪个部件`, 看图: st.pages.find(p => p.no === c.no).image,
-      写法: '部件：照抄图上的部件名，同一部件的几块图写同一个名字，不打包的写「跳过」。织法：片织（往返，标「行」）或 圈织（标「圈」）。省略：图中间有波浪线或「省略」字样写「有」，否则写「无」',
+      写法: '部件：照抄图上的部件名（图上没印部件名写「整片」），同一部件的几块图写同一个名字，不打包的写「跳过」。织法：片织（往返，标「行」）或 圈织（标「圈」）。省略：图中间有波浪线或「省略」字样写「有」，否则写「无」',
       回答: { 部件: '', 织法: '', 省略: '' },
     });
   }
@@ -202,8 +203,9 @@ async function doneLook(ctx) {
     const name = String(v.部件 ?? '').trim();
     if (!name) { ck.bad(`图${c.id}`, '「部件」还没填。不打包就写「跳过」'); continue; }
     if (name === '跳过') continue;
+    if (/^(无|没有|没印|均码)$/.test(name) || isUnsure(name)) { ck.bad(`图${c.id}`, '「部件」不能写「无」：照抄图上这块图旁边的标题；图上确实没印部件名就写「整片」'); continue; }
     if (!/^(片织|圈织)$/.test(String(v.织法).trim()) && !isUnsure(v.织法)) ck.bad(`图${c.id}`, '「织法」只能写 片织 或 圈织');
-    if (!/^(有|无)$/.test(String(v.省略).trim())) ck.bad(`图${c.id}`, '「省略」只能写 有 或 无');
+    if (!/^(有|无)$/.test(String(v.省略).trim()) && !isUnsure(v.省略)) ck.bad(`图${c.id}`, '「省略」只能写 有、无 或 看不清');
   }
   const missed = a.get('漏掉的') || [];
   if (!Array.isArray(missed)) ck.bad('漏掉的', '要写成 [] 或 [{…}]');
@@ -243,6 +245,7 @@ async function doneLook(ctx) {
     c.piece = String(v.部件).trim() === '跳过' ? null : String(v.部件).trim();
     c.unit = /圈/.test(v.织法) ? '圈' : '行';
     c.omitted = String(v.省略).trim() === '有';
+    if (c.piece && isUnsure(v.省略)) st.issues.push(`图${c.id}（${c.piece}）中间有没有省略没看清，请确认针数、行数是不是实际的。`);
     if (c.piece && isUnsure(v.织法)) st.issues.push(`图${c.id}（${c.piece}）是片织还是圈织没确定，先按片织。`);
     if (c.piece && c.omitted) st.issues.push(`图${c.id}（${c.piece}）中间有省略：图上画的针数、行数不是实际的，要人补全。`);
     if (c.piece && c.residual > 0.12) st.issues.push(`图${c.id}（${c.piece}）格线不等距（可能是拍照变形），格子可能错位，换扫描件更可靠。`);
@@ -774,7 +777,7 @@ async function askFinal(ctx) {
   qs.push({ id: '图例对照', 问题: '每一行，左边印的针法名字和右边蓝字是不是同一种针法（左右、几针都要一样）', 看图: legendCheck, 写法: '都一样写「对」；有不一样的写出编号，如「S4 不对」', 回答: '' });
   for (const c of kept(st)) {
     c.checkImage = await sideBySide(ctx, c, `step6-check-${c.id}.png`);
-    qs.push({ id: `核对${c.id}`, 问题: `图${c.id}（${c.piece}）挑了 4 处，每处左边原图、右边脚本认的结果。符号和位置是不是都一样`, 看图: c.checkImage, 写法: '都一样写「对」；不一样写出哪一处、哪里不同，如「第2处 右边多了一列」', 回答: '' });
+    qs.push({ id: `核对${c.id}`, 问题: `图${c.id}（${c.piece}）挑了几处，每处左边原图、右边脚本认的结果。符号和位置是不是都一样`, 看图: c.checkImage, 写法: '都一样写「对」；不一样写出哪一处、哪里不同，如「第2处 右边多了一列」', 回答: '' });
   }
   await ask(ctx, 6, '最后核对', qs);
 }
@@ -884,7 +887,7 @@ async function doneFinal(ctx) {
   ];
   await fs.writeFile(P(dir, 'report.md'), lines.join('\n'));
   st.step = 'done'; st.images = over;
-  const d = P(dir, '').split(path.sep).join('/');
+  const d = `${dir.split(path.sep).join('/').replace(/\/+$/, '')}/`;
   st.summary = ok
     ? `【完成】检查全部通过。结果：${d}${name}，报告：${d}report.md。把这两个路径告诉用户，不用再做别的。`
     : `【停下，要人确认】还有 ${issues.length} 个问题：\n${issues.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n把上面的问题原样告诉用户，附上报告 ${d}report.md 和核对图 ${over.map(f => d + f).join('、')}。不要自己改 .knitpack，也不要说已经完成。`;

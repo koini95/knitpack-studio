@@ -310,6 +310,10 @@ export function detectPage(img, { colored = false } = {}) {
     }
   }
   charts.sort((a, b) => b.cols * b.rows - a.cols * a.rows);
+  // 一块图的线断成几片时，每片都会拟合出同一套格子：盖住过半的只留最大的那个。
+  const area = c => (c.x1 - c.x0) * (c.y1 - c.y0);
+  const over = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  for (let i = charts.length - 1; i > 0; i--) if (charts.slice(0, i).some(o => over(o, charts[i]) > 0.6 * Math.min(area(o), area(charts[i])))) charts.splice(i, 1);
   // 图例小框：同样高的至少两个（汉字「口」之类不会成组），比图解的格子小太多的不要。
   const cell = charts[0] ? Math.min(charts[0].px, charts[0].py) : 0;
   const legend = boxes.filter(b => b.h >= Math.max(11, cell * 0.6) && b.h < Math.min(img.h / 8, 260))
