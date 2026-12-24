@@ -6,6 +6,8 @@
 //   row1: 'bottom'|'top'|'left'|'right',   第 1 行在格子的哪一边（横放的图解行沿水平方向）
 //   direction: 'rtl'|'ltr'|'alt-rtl'|'alt-ltr',  转正（第 1 行在下）后每行的读向；alt = 往返片织，奇数行按前者
 //   startRow,            图块第 1 行 = 部件第几行
+//   mirror?: true        第 1 行画在上边、但符号和左右都是正着看的图（从上往下织的图解）：只是上下颠倒，不是转了 180°。
+//                        格子仍按转正后存，合成部件时左右翻回来，App 里正面行才是从右往左。
 // }
 
 export const ROW1_EDGES = ['bottom', 'top', 'left', 'right'];
@@ -88,6 +90,11 @@ export function rowReading(calib, k) {
 /** 把第 1 行转到下方要顺时针转的角度。 */
 export function normalizeRotation(row1) {
   return { bottom: 0, right: 90, top: 180, left: 270 }[row1] ?? 0;
+}
+
+/** 把页面上的符号转正要顺时针转的角度；mirror 的图符号本来就是正的。 */
+export function symbolRotation(calib) {
+  return calib.mirror ? 0 : normalizeRotation(calib.row1);
 }
 
 /**

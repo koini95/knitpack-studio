@@ -115,7 +115,8 @@ export function composeGrid(project, piece) {
       if (!b) { line += NO_STITCH.repeat(l.width); continue; }
       const k = n - blockRowRange(b)[0] + 1;
       // 上下相接、宽度不同的图块右边对齐，gridShift 让它往左挪几针。
-      line += (b.grid.rows[k - 1] + NO_STITCH.repeat(b.gridShift || 0)).padStart(l.width, NO_STITCH);
+      const cells = b.calib.mirror ? [...b.grid.rows[k - 1]].reverse().join('') : b.grid.rows[k - 1];
+      line += (cells + NO_STITCH.repeat(b.gridShift || 0)).padStart(l.width, NO_STITCH);
       side ??= rowSide(b.calib, k);
     }
     rows.push(line);

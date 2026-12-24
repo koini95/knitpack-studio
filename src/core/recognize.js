@@ -4,7 +4,7 @@
 //   没有格线围着 → 图形外；没有墨迹 → 按底色找最近的空白样本（下针、色块加针）；
 //   有墨迹 → 与有笔画的样本做归一化相关，墨色不同扣分。占多格的符号整段比较。
 // 图例和图解大小、线宽不同，所以先用图例认一遍，再用本图里把握高的格子取平均作模板认第二遍。
-import { normalizeRotation } from './geometry.js';
+import { symbolRotation } from './geometry.js';
 import { codeTable, UNKNOWN, NO_STITCH } from './codes.js';
 import { readRegion, uprightSampler, tightenBox } from './raster-read.js';
 import { gridCellRect } from './grid.js';
@@ -77,22 +77,33 @@ function unit(b) {
 /** 四边中有几边画着格线。 */
 function borderLines(R, at, span) {
   let n = 0;
-  const T = 12, band = 0.13;
+  const T = 12, band = 0.2;
   for (const side of [0, 1, 2, 3]) {
     let hit = 0;
     for (let i = 1; i < T; i++) {
       const t = i / T;
-      let best = 0;
-      for (let d = -band; d <= band; d += band / 4) {
-        const du = d / span;
+      // 线 = 比两侧都暗的窄条；只和旁边比，浅灰格线、灰底格子、光照不匀都认得出。
+      const v = [];
+      for (let q = -4; q <= 4; q++) {
+        const d = q * band / 4, du = d / span;
         const p = side === 0 ? at(t, d) : side === 1 ? at(t, 1 + d) : side === 2 ? at(du, t) : at(1 + du, t);
-        if (p >= 0) best = Math.max(best, R.lut[R.low[p]]);
+        v.push(p >= 0 ? R.low[p] : 255);
       }
-      if (best > 0.25) hit++;
+      let m = 1;
+      for (let q = 2; q < 8; q++) if (v[q] < v[m]) m = q;
+      if (Math.min(Math.max(...v.slice(0, m)), Math.max(...v.slice(m + 1))) > v[m] + 9) hit++;
     }
     if (hit >= (T - 1) * 0.8) n++;
   }
   return n;
+}
+
+/** 两格的样子有多像（同 span）：1 完全一样。用来把存疑的格子分组。 */
+export function cellLikeness(a, b) {
+  if (a.span !== b.span) return -1;
+  if (a.amount < BLANK && b.amount < BLANK) return 1 - fillDist(a.fill, b.fill);
+  if (a.amount < BLANK || b.amount < BLANK) return 0;
+  return inkScore(a, b) - 0.3 * Math.min(1, fillDist(a.fill, b.fill));
 }
 
 /** 允许上下左右各错 1 格的相关系数。 */
@@ -138,7 +149,7 @@ export async function addLegendSample(project, raster, { sourceId, page, rect, c
 /** 用图解里的格子当样本。 */
 export function addCellSample(project, block, k, col, code, span) {
   span = Number(span || codeTable(project).get(code)?.span || 1);
-  return addLegendSample(project, null, { sourceId: block.sourceId, page: block.page, rect: gridCellRect(block.calib, k, col, span), code, span, rot: normalizeRotation(block.calib.row1), fit: false });
+  return addLegendSample(project, null, { sourceId: block.sourceId, page: block.page, rect: gridCellRect(block.calib, k, col, span), code, span, rot: symbolRotation(block.calib), fit: false });
 }
 
 async function sampleFeatures(project, raster) {
@@ -173,7 +184,7 @@ export async function recognizeBlock(project, block, raster, { keepManual = true
   const src = getSource(project, block.sourceId);
   const pw = (c.x1 - c.x0) / 20, ph = (c.y1 - c.y0) / 20;
   const R = await readRegion(raster, src, block.page, { x: c.x0 - pw, y: c.y0 - ph, w: c.x1 - c.x0 + pw * 2, h: c.y1 - c.y0 + ph * 2 });
-  const rot = normalizeRotation(c.row1);
+  const rot = symbolRotation(c);
   const feats = [];
   for (let k = 1; k <= c.rows; k++) {
     if (k % 8 === 1) await onProgress?.(`读格子 ${Math.round(k / c.rows * 100)}%`);
