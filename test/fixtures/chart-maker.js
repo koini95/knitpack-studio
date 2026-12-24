@@ -165,3 +165,60 @@ export function drawCableHat(scan = true) {
   spec.boxes = drawLegend(g, spec.legend, { x: 1290, y: 260, s: 28, style });
   return { canvas: scan ? scanLike(canvas) : canvas, spec };
 }
+
+// ---------- 圈织拼图、引返、水印 ----------
+
+/** 一圈 22 针分「后片 12 针、袖 10 针」，画成左右两块；接缝多画了一列：左块最左边那列其实是一圈的最后一针。 */
+export function splitRing() {
+  const rows = Array.from({ length: 12 }, (_, i) => {
+    const a = i % 2 ? 'pkkkkkkkkkkp' : 'pkkO/kkkkkkp', b = i % 4 < 2 ? 'ppkkkkkkpk' : 'ppkO/kkkpk';
+    return a + b;
+  });
+  const drawn = rows.map(r => r.at(-1) + r.slice(0, -1));
+  return {
+    name: '拼圈样衣', author: '测试作者', sections: [{ 部件: '后片', 针: 12 }, { 部件: '袖子', 针: 10 }],
+    pieces: [{ name: '育克', unit: '圈', rows, sides: 'N'.repeat(12) }],
+    blocks: [drawn.map(r => r.slice(0, 13)), drawn.map(r => r.slice(13))],
+    legend: [['k', '下针'], ['p', '上针'], ['O', '空加针'], ['/', '左上2并1']],
+  };
+}
+
+/** 圈织的小片：前 4 圈引返，每圈只织中间一段，一圈比一圈宽。 */
+export function shortRows() {
+  const full = 'ppkkkkkkkkkkkkpp';
+  const rows = Array.from({ length: 12 }, (_, i) => i < 4 ? [...full].map((c, j) => (j >= 5 - i && j <= 10 + i ? (j === 7 || j === 8 ? 'p' : 'k') : ' ')).join('') : full);
+  return {
+    name: '引返样帽', author: '测试作者', pieces: [{ name: '帽顶', unit: '圈', rows, sides: 'RWRW' + 'N'.repeat(8) }],
+    blocks: [rows], legend: [['k', '下针'], ['p', '上针']],
+  };
+}
+
+export function drawBlocks(spec) {
+  const { canvas, g } = page(1500, 820), s = 30;
+  g.fillStyle = '#111'; g.textAlign = 'left'; g.font = 'bold 36px sans-serif'; g.fillText(`${spec.name}（均码）`, 70, 70);
+  g.font = '22px sans-serif'; g.fillText('测试作者 设计    圈织', 70, 115);
+  let x = 90;
+  for (const rows of spec.blocks) { drawChart(g, rows, { x, y: 190, s, numbers: 'right5' }); x += rows[0].length * s + 130; }
+  drawLegend(g, spec.legend, { x: 90, y: 620, s: 30, gap: 1.2 });
+  return { canvas, spec };
+}
+export const drawSplitRing = () => drawBlocks(splitRing());
+export const drawShortRows = () => drawBlocks(shortRows());
+
+/** 「上针」是一条又细又灰的短横，下针是空白格，上面斜着压几道浅灰水印。 */
+export function drawFaintPurl() {
+  const rows = Array.from({ length: 14 }, (_, i) => Array.from({ length: 14 }, (_, j) => ((j + (i >> 1)) % 7 === 0 ? 'p' : 'k')).join(''));
+  const { canvas, g } = page(900, 640), s = 26;
+  const cell = (code, x, y) => {
+    g.strokeStyle = '#444'; g.lineWidth = 1.2; g.strokeRect(x, y, s, s);
+    if (code === 'p') { g.strokeStyle = '#777'; g.lineWidth = 2; line(g, [[x + s * 0.27, y + s / 2], [x + s * 0.73, y + s / 2]]); }
+  };
+  g.save(); g.strokeStyle = '#cfcfcf'; g.lineWidth = 5;
+  for (let x = -300; x < 500; x += 57) line(g, [[x, 40], [x + 260, 480]]);
+  g.restore();
+  rows.forEach((row, i) => [...row].forEach((c, j) => cell(c, 60 + j * s, 60 + (rows.length - 1 - i) * s)));
+  // 几个下针格里压着一截水印：横的、深浅和「一」一样，但只占到一半多一点。只能问人。
+  for (const [r, c] of [[1, 3], [3, 9], [6, 6], [9, 1], [11, 10]]) { const x = 60 + c * s, y = 60 + r * s; g.strokeStyle = '#777'; line(g, [[x + s * 0.27, y + s / 2], [x + s * 0.6, y + s / 2]]); }
+  const legend = [['k', 600], ['p', 660]].map(([code, y]) => { cell(code, 600, y - 500); return { code, rect: { x: 600, y: y - 500, w: s, h: s } }; });
+  return { canvas, rows, legend, box: { x0: 60, y0: 60, x1: 60 + 14 * s, y1: 60 + 14 * s } };
+}

@@ -18,6 +18,13 @@ function answer(q, st, spec) {
   if (id === '密度') return '无';
   if (id === '尺码') return '均码';
   if (id === '漏掉的') return [];
+  if (id === '引返') return '无';
+  if (spec.blocks) {
+    if (/^图[A-Z]$/.test(id)) return { 部件: spec.pieces[0].name, 织法: '圈织', 省略: '无' };
+    if (/^拼接/.test(id)) return 'A,B';
+    if (/^分区/.test(id)) return spec.sections;
+    if (/^往返/.test(id)) return spec.pieces[0].sides.startsWith('RW') ? '1-4' : '无';
+  }
   if (/^图[A-Z]$/.test(id)) {
     const c = st.charts.find(c => '图' + c.id === id);
     const p = spec.pieces.find(p => p.rows[0].length === c.cols && p.rows.length === c.rows);
@@ -37,14 +44,14 @@ function answer(q, st, spec) {
   if (st.step === 4) {
     // 照正确答案认这一组的第一格。
     const g = st.groups.find(g => g.id === id), x = g.cells[0], name = st.charts.find(c => c.blockId === x.b).piece;
-    const rows = spec.pieces.find(p => p.name === name).rows, code = rows[x.k - 1][x.col - 1];
+    const rows = (spec.blocks || [])[st.charts.findIndex(c => c.blockId === x.b)] || spec.pieces.find(p => p.name === name).rows, code = rows[x.k - 1][x.col - 1];
     return code === ' ' ? '图外' : st.samples[spec.legend.findIndex(l => l[0] === code)].id;
   }
-  if (st.step === 5) return '没认错';
+  if (st.step === 6) return '没认错';
   return '对';
 }
 
-for (const [label, draw] of [['叶子背心', 'drawLacePanel'], ['麻花帽（扫描件、灰格）', 'drawCableHat']]) {
+for (const [label, draw] of [['叶子背心', 'drawLacePanel'], ['麻花帽（扫描件、灰格）', 'drawCableHat'], ['两块拼一圈（接缝列、分区）', 'drawSplitRing'], ['圈织里的引返', 'drawShortRows']]) {
   test(`打包流程：${label}`, { skip: !fixtures, timeout: 300000 }, async t => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'pack-'));
     t.after(() => fs.rm(tmp, { recursive: true, force: true }));
@@ -66,12 +73,25 @@ for (const [label, draw] of [['叶子背心', 'drawLacePanel'], ['麻花帽（�
     t.mock.restoreAll();
     assert.equal(st.step, 'done');
     assert.equal(st.samples.length, spec.legend.length, '图例小框一个不漏');
-    const pack = await json(path.join(dir, 'out.knitpack'));
+    // 拼圈、引返是看图答的，脚本核对不了：一定停在要人确认。
+    const unsure = !!spec.blocks;
+    assert.equal(st.summary.includes('【停下，要人确认】'), unsure, st.summary);
+    const pack = await json(path.join(dir, unsure ? 'out-unconfirmed.knitpack' : 'out.knitpack'));
+    const got0 = pack.sizes[0].pieces[0].grid;
+    if (spec.sections) {
+      assert.deepEqual(got0.zones, [{ from: 0, to: 11, label: '后片' }, { from: 12, to: 21, label: '袖子' }]);
+      assert.equal(st.issues.filter(s => /分区按 后片 12 针、袖子 10 针.*起点.*请确认/.test(s)).length, 1);
+    }
+    if (label.includes('引返')) {
+      assert.equal(st.issues.filter(s => /第 1–4 圈按往返织记/.test(s)).length, 1);
+      assert.match(pack.sizes[0].pieces[0].rows[1].text, /^反面/);
+    }
     for (const want of spec.pieces) {
       const got = pack.sizes[0].pieces.find(p => p.name === want.name);
       assert.deepEqual(got.grid.rows, want.rows, want.name);
       assert.equal(got.grid.sides, want.sides, `${want.name} 正反面`);
       assert.equal(got.rows.at(-1).to, want.rows.length);
     }
+    assert.equal(new Set(st.issues).size, st.issues.length, '同一个问题只记一遍');
   });
 }

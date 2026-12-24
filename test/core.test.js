@@ -192,3 +192,24 @@ test('App 不认识的代码、未识别的格子会提醒', () => {
   assert.ok(v.ok && v.warnings.some(w => w.includes('「z」')) && !v.warnings.some(w => w.includes('「C」')));
   assert.ok(v.warnings.some(w => w.includes('未识别')));
 });
+
+let maker = null;
+try { maker = await import('./fixtures/chart-maker.js'); } catch { /* 没装 @napi-rs/canvas */ }
+
+test('细灰的「上针」和斜穿的水印：认错的格子必须是存疑的', { skip: !maker }, async () => {
+  const { canvas, rows, legend, box } = maker.drawFaintPurl();
+  const raster = { getPage: async () => ({ canvas, scale: 1 }) };
+  const p = core.createProject();
+  const src = core.addSource(p, { kind: 'image', name: 'x', pages: [{ w: canvas.width, h: canvas.height }] });
+  for (const s of legend) await core.addLegendSample(p, raster, { sourceId: src.id, page: 1, rect: s.rect, code: s.code, fit: false });
+  const b = core.addBlock(p, { sourceId: src.id, page: 1, rect: { x: 0, y: 0, w: 500, h: 500 } });
+  core.calibrateBlock(b, { corners: [{ x: box.x0, y: box.y0 }, { x: box.x1, y: box.y1 }], stitches: 14, rows: 14, row1: 'bottom' });
+  await core.recognizeBlock(p, b, raster);
+  const sure = [], asked = [];
+  rows.forEach((row, i) => [...row].forEach((c, j) => {
+    if (Number(b.grid.conf[i][j]) < core.DEFAULT_SURE) asked.push([i + 1, j + 1]);
+    else if (b.grid.rows[i][j] !== c) sure.push([i + 1, j + 1, c, b.grid.rows[i][j]]);
+  }));
+  assert.deepEqual(sure, [], '有把握却认错的格子');
+  assert.ok(asked.length < 30, `存疑太多：${asked.length}`);
+});

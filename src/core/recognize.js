@@ -51,7 +51,48 @@ export function cellFeature(R, rect, rot, span = 1) {
     ink: sum ? [ir / sum, ig / sum, ib / sum] : [0, 0, 0],
     fill: [med(fr), med(fg), med(fb)],
     lines: borderLines(R, at, span),
+    bar: span === 1 ? barProfile(R, at) : null,
   };
+}
+
+const M = 32; // 查细横线时每格的取样数
+
+/** 格子中部最黑的那一条横带：每一列比底色暗多少。和阈值无关，浅水印和真正的笔画靠暗的程度分开。 */
+function barProfile(R, at) {
+  const v = [], all = [];
+  for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) {
+    const p = at((x + 0.5) / M, (y + 0.5) / M);
+    v.push(p < 0 ? 255 : R.low[p]);
+    if (p >= 0 && x >= 5 && x < M - 5 && y >= 5 && y < M - 5) all.push(R.low[p]);
+  }
+  all.sort((a, b) => a - b);
+  const bg = all[Math.floor(all.length * 0.75)] ?? 255;
+  let best = null, sum = -1;
+  for (let y = 8; y <= 23; y++) {
+    const row = Array.from({ length: M }, (_, x) => Math.max(0, bg - Math.min(v[(y - 1) * M + x], v[y * M + x], v[(y + 1) * M + x])));
+    const s = row.slice(3, M - 3).reduce((a, b) => a + b, 0);
+    if (s > sum) { sum = s; best = row; }
+  }
+  return best;
+}
+
+/** 图例样本是不是「只有一条细横线」（上针的「一」）：是的话返回线占的列和深度。 */
+function thinBar(s) {
+  if (!s.bar || s.span !== 1 || s.amount < BLANK || s.amount >= 0.03) return null;
+  const max = Math.max(...s.bar.slice(3, M - 3));
+  const cols = [];
+  for (let x = 3; x < M - 3; x++) if (s.bar[x] > max * 0.5) cols.push(x);
+  if (max < 30 || cols.length < M * 0.25 || cols.length > M * 0.85) return null;
+  const sorted = cols.map(x => s.bar[x]).sort((a, b) => a - b);
+  return { code: s.code, cols, level: sorted[sorted.length >> 1] };
+}
+
+/** 这一格里有没有那条横线：'有' / '没有' / '分不清'。 */
+function barSeen(f, b) {
+  const share = t => b.cols.filter(x => f.bar[x] > b.level * t).length / b.cols.length;
+  if (share(0.55) >= 0.8) return '有';
+  if (share(0.45) < 0.4) return '没有';
+  return '分不清';
 }
 
 /** 3×3 平滑，容忍一像素的错位和线宽差别；再减均值、归一，之后点积就是相关系数。 */
@@ -258,10 +299,27 @@ function classifyOne(f, blanks, inks) {
   return { code, conf: clamp((v - 0.35) / 0.45) * clamp(0.45 + gap * 2), score: v };
 }
 
+/** 细横线单独查一遍：斜穿的水印墨量可能和「一」差不多，相关系数分不开。分不清的一律留给人问。 */
+function checkBar(f, r, bars, blanks) {
+  if (r.code === NO_STITCH || !bars.length) return r;
+  for (const b of bars) {
+    const seen = barSeen(f, b);
+    if (r.code === b.code) {
+      if (seen === '有') return r;
+      const blank = blanks.map(s => [fillDist(f.fill, s.fill), s.code]).sort((x, y) => x[0] - y[0])[0];
+      if (seen === '没有' && blank) return { code: blank[1], conf: clamp(1 - blank[0]), score: 1, blank: true };
+      return { ...r, conf: Math.min(r.conf, 0.3) };
+    }
+    if (r.blank && blanks.some(s => s.code === r.code) && seen !== '没有') return seen === '有' ? { code: b.code, conf: 0.5, score: 0.5 } : { ...r, conf: Math.min(r.conf, 0.3) };
+  }
+  return r;
+}
+
 function classify(feats, samples, spans, wideFeat, c) {
   const one = samples.filter(s => s.span === 1);
   const blanks = one.filter(s => s.amount < BLANK), inks = one.filter(s => s.amount >= BLANK);
-  const out = feats.map(row => row.map(f => classifyOne(f, blanks, inks)));
+  const bars = one.map(thinBar).filter(Boolean);
+  const out = feats.map(row => row.map(f => checkBar(f, classifyOne(f, blanks, inks), bars, blanks)));
   // 占多格的符号：整段比，比逐格认的平均分高才采用；同一行按分数从高到低，不重叠。
   for (const span of spans) {
     const wideSamples = samples.filter(s => s.span === span);

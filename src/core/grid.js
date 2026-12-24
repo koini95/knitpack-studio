@@ -131,6 +131,14 @@ export function composeGrid(project, piece) {
     else zones.push({ from: l.x, to: l.x + l.width - 1, label });
   }
   if (zones.length > 1) grid.zones = zones;
+  // 圈织拼合图的接缝：ringStart = 一圈从拼合图左数第几列开始（可为负），这些列挪到另一头。
+  // 只在导出前设置；按图块对格子的操作（lanes）用的是没挪过的列号。
+  if (piece.ringStart) {
+    const k = ((piece.ringStart % width) + width) % width;
+    grid.rows = rows.map(r => r.slice(k) + r.slice(0, k));
+  }
+  // zones：按部件名定的分区，盖过图块名；空数组 = 不画分区。
+  if (piece.zones) { if (piece.zones.length > 1) grid.zones = piece.zones; else delete grid.zones; }
   return { grid, lanes };
 }
 

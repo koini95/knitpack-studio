@@ -183,6 +183,7 @@ async function askLook(ctx) {
   qs.push({ id: '作者', 问题: '图解上印的作者或品牌', 看图: first, 写法: '照抄；没印写「无」', 回答: '' });
   qs.push({ id: '密度', 问题: '图解上印的密度（多少针 × 多少行 = 10 cm）', 看图: first, 写法: '照抄；没印写「无」', 回答: '' });
   qs.push({ id: '尺码', 问题: '图解上印的尺码', 看图: first, 写法: '照抄；没印写「均码」', 回答: '' });
+  qs.push({ id: '引返', 问题: '图解的文字说明里有没有提到引返，或某几圈要往返织（每一页的说明都看）', 看图: first, 写法: '有 / 无 / 看不清', 回答: '' });
   for (const c of st.charts) {
     qs.push({
       id: `图${c.id}`, 问题: `第 ${c.no} 页图${c.id}（横 ${c.cols} 格 × 竖 ${c.rows} 格）是哪个部件`, 看图: st.pages.find(p => p.no === c.no).image,
@@ -198,6 +199,8 @@ async function doneLook(ctx) {
   const { st, project, raster } = ctx;
   const a = await answers(ctx), ck = checker();
   for (const k of ['作品名', '作者', '密度', '尺码']) if (!String(a.get(k) ?? '').trim()) ck.bad(k, '还没填。没印就写「无」（尺码写「均码」）');
+  const turn = String(a.get('引返') ?? '').trim();
+  if (!/^(有|无)$/.test(turn) && !isUnsure(turn)) ck.bad('引返', '只能写 有、无 或 看不清');
   for (const c of st.charts) {
     const v = a.get(`图${c.id}`) || {};
     const name = String(v.部件 ?? '').trim();
@@ -240,6 +243,7 @@ async function doneLook(ctx) {
   project.meta.gauge = clean(a.get('密度')) || '图解没写密度';
   if (!project.meta.author) st.notes.push('图解上没有作者。');
   st.size = clean(a.get('尺码')) || '均码';
+  st.turnNoted = turn !== '无';
   for (const c of st.charts) {
     const v = a.get(`图${c.id}`);
     c.piece = String(v.部件).trim() === '跳过' ? null : String(v.部件).trim();
@@ -594,11 +598,11 @@ async function askCells(ctx) {
   }
   if (!groups.length || st.round >= 2) {
     if (groups.length) st.issues.push(`还有 ${total} 格没认准，见核对图里的红框。`);
-    return askCounts(ctx);
+    return askRing(ctx);
   }
   if (groups.length > MAX_GROUPS) {
     st.issues.push(`认不准的格子有 ${total} 格、${groups.length} 种样子，太多了：图不清楚，或图例和图对不上。这份要人来看。`);
-    return askCounts(ctx);
+    return askRing(ctx);
   }
   st.round++;
   groups.sort((a, b) => b.cells.length - a.cells.length);
@@ -640,7 +644,7 @@ async function doneCells(ctx) {
     for (const x of q.cells) core.setCells(core.getBlock(project, x.b), x.k, x.col, code ?? core.UNKNOWN);
     if (issue) st.issues.push(issue);
   }
-  await askCounts(ctx);
+  await askRing(ctx);
 }
 
 function where({ st, project }, q) {
@@ -650,12 +654,138 @@ function where({ st, project }, q) {
 /** 图块格子列号 → 部件格子里从左数第几格（mirror 的左右是反的）。 */
 const pageCol = (b, col) => (b.calib.mirror ? b.calib.stitches - col + 1 : col);
 
-// ---------- 第 5 步：针数对不上的行 ----------
+// ---------- 第 5 步：圈织部件的分区、往返织的圈 ----------
+
+const mod = (n, m) => ((n % m) + m) % m;
+const countRows = (project, piece) => core.checkCounts(project, piece).filter(r => !r.ok && !r.accepted).map(r => r.row);
+
+async function askRing(ctx) {
+  const { st, project } = ctx, qs = [];
+  for (const piece of project.pieces) {
+    if (piece.unit !== '圈') continue;
+    const { grid, lanes } = core.composeGrid(project, piece);
+    const c = kept(st).find(c => c.piece === piece.name), page = st.pages.find(p => p.no === c.no).image;
+    if (lanes.length > 1) {
+      qs.push({
+        id: `分区 ${piece.name}`, 问题: `「${piece.name}」几块图拼成一圈是 ${grid.width} 针。按拼接顺序从左到右，它依次分成哪几段（哪个部件、最宽那一圈几针）`, 看图: page,
+        写法: `写 [{"部件":"名字","针":针数}, …]，针数加起来要等于 ${grid.width}。没直接印时用「起针数 + 这一段一共加的针数」算（结构图、图边的字都看）。不分部件写「无」，算不出来写「看不清」`, 回答: '',
+      });
+      if (st.needStart?.includes(piece.name)) qs.push({ id: `起点列 ${piece.name}`, 问题: `分区和拼接缝对不上。第一段的第 1 针是拼好的图上从左数第几列`, 看图: page, 写法: '写数字；看不清写「看不清」', 回答: '' });
+    }
+    const bad = countRows(project, piece);
+    if (st.turnNoted || bad.length) {
+      qs.push({
+        id: `往返 ${piece.name}`, 问题: `「${piece.name}」是圈织，有没有哪几圈其实是往返织（引返）${bad.length ? `。第 ${ranges(bad)} 圈针数和符号对不上` : ''}`, 看图: await turnImage(ctx, piece),
+        写法: '看开头几圈行号旁的箭头和图解文字：箭头一圈向左、一圈向右交替的那几圈是往返织。写范围，如 1-6（多段用逗号隔开）；全部按同一方向织写「无」；看不清写「看不清」', 回答: '',
+      });
+    }
+  }
+  if (!qs.length) return askCounts(ctx);
+  await ask(ctx, 5, '拼圈：分区，和哪几圈是往返织', qs);
+}
+
+/** 部件开头 16 圈的原图（连同两边的行号、箭头），按图块转正，宽的分段往下排。 */
+async function turnImage({ project, raster, dir }, piece) {
+  const S = 18, PAD = 3, PER = 70, strips = [];
+  for (const lane of core.composeGrid(project, piece).lanes) {
+    const b = lane.blocks[0], k = b.calib, rows = Math.min(16, k.rows);
+    for (let from = 1; from <= k.stitches; from += PER) {
+      const to = Math.min(k.stitches, from + PER - 1);
+      const a = core.gridCellRect(k, 1 - 1, from - PAD), z = core.gridCellRect(k, rows + 1, to + PAD);
+      const x = Math.min(a.x, z.x), y = Math.min(a.y, z.y);
+      strips.push({ b, rect: { x, y, w: Math.max(a.x + a.w, z.x + z.w) - x, h: Math.max(a.y + a.h, z.y + z.h) - y }, w: (to - from + 1 + PAD * 2) * S, h: (rows + 2) * S, title: `${b.label} 第 ${k.startRow}–${k.startRow + rows - 1} 圈，左起第 ${from}–${to} 列` });
+    }
+  }
+  const { canvas, g } = await canvasOf(raster, Math.max(...strips.map(s => s.w)), strips.reduce((s, t) => s + t.h + 30, 0));
+  let y = 0;
+  for (const s of strips) {
+    tag(g, s.title, 2, y + 2, '#0050c8', 18);
+    blit(g, await raster.getPage(srcOf(project, s.b.sourceId), s.b.page), s.rect, 0, y + 28, s.w, s.h, core.symbolRotation(s.b.calib));
+    y += s.h + 30;
+  }
+  return savePng(dir, `step5-turns-${piece.id}.png`, canvas);
+}
+
+/**
+ * 分区针数定了以后找圈的起点：拼接缝一定是分区边界，接缝处多出的列挪到另一头。
+ * 返回起点（拼合图左数第几列，0 起，可为负）；对不上或有两种同样近的返回 null。
+ */
+export function ringStart(widths, seams, width) {
+  const cum = widths.reduce((a, w) => [...a, a.at(-1) + w], [0]).slice(0, -1);
+  const fits = [...new Set(seams.flatMap(s => cum.map(c => { const k = mod(s - c, width); return k > width / 2 ? k - width : k; })))]
+    .filter(k => Math.abs(k) <= 4 && seams.every(s => cum.some(c => mod(k + c - s, width) === 0)))
+    .sort((a, b) => Math.abs(a) - Math.abs(b));
+  return !fits.length || (fits[1] !== undefined && Math.abs(fits[1]) === Math.abs(fits[0])) ? null : fits[0];
+}
+
+async function doneRing(ctx) {
+  const { st, project } = ctx, a = await answers(ctx), ck = checker();
+  const issues = [], again = [];
+  st.ring = {};
+  for (const piece of project.pieces) {
+    if (piece.unit !== '圈') continue;
+    const { grid, lanes } = core.composeGrid(project, piece), W = grid.width, name = piece.name;
+    const id = `分区 ${name}`;
+    if (a.has(id)) {
+      let v = a.get(id);
+      if (typeof v === 'string' && v.trim().startsWith('[')) { try { v = JSON.parse(v); } catch { /* 下面报错 */ } }
+      if (isUnsure(v)) issues.push(`「${name}」的分区和圈的起点没定：包里没有分区线，一圈从拼合图最左一列开始记，请确认。`);
+      else if (String(v).trim() === '无') issues.push(`「${name}」是几块图拼成一圈的，没有分区；一圈从拼合图最左一列开始记，图上的起点脚本核对不了，请确认。`);
+      else if (!Array.isArray(v) || !v.length || !v.every(s => String(s?.部件 ?? '').trim() && Number.isInteger(Number(s.针)) && Number(s.针) > 0)) ck.bad(id, '要写 [{"部件":"名字","针":针数}, …]、无 或 看不清');
+      else {
+        const widths = v.map(s => Number(s.针)), sum = widths.reduce((x, y) => x + y, 0);
+        if (sum !== W) { ck.bad(id, `针数加起来是 ${sum}，拼好的一圈是 ${W} 针。写的应是最宽那一圈的针数（起针数 + 加的针数）`); continue; }
+        const seams = lanes.slice(1).map(l => l.x);
+        let k = ringStart(widths, seams, W), forced = false;
+        if (k === null) {
+          const col = a.get(`起点列 ${name}`);
+          if (col === undefined) { again.push(name); continue; }
+          if (isUnsure(col)) { issues.push(`「${name}」的分区和拼接缝对不上，起点也没看清：包里没有分区线，请确认。`); continue; }
+          const n = Number(col);
+          if (!Number.isInteger(n) || n < 1 || n > W) { ck.bad(`起点列 ${name}`, `写 1 到 ${W} 的数字，或 看不清`); continue; }
+          k = n - 1 > W / 2 ? n - 1 - W : n - 1; forced = true;
+        }
+        let x = 0;
+        const zones = v.map(s => ({ from: x, to: (x += Number(s.针)) - 1, label: String(s.部件).trim() }));
+        st.ring[piece.id] = { k, zones };
+        issues.push(`「${name}」分区按 ${zones.map(z => `${z.label} ${z.to - z.from + 1} 针`).join('、')} 记，一圈从「${zones[0].label}」第 1 针开始${k > 0 ? `（拼合图最左 ${k} 列挪到了末尾）` : k < 0 ? `（拼合图最右 ${-k} 列挪到了开头）` : ''}${forced ? '；分区边界和拼接缝对不上' : ''}。分区针数和圈的起点是看图答的，脚本核对不了，请确认。`);
+      }
+    }
+    const turnId = `往返 ${name}`;
+    if (!a.has(turnId)) continue;
+    const v = String(a.get(turnId) ?? '').trim(), bad = countRows(project, piece);
+    const note = bad.length ? `（第 ${ranges(bad)} 圈针数对不上）` : '';
+    if (!v) ck.bad(turnId, '还没填');
+    else if (isUnsure(v)) issues.push(`「${name}」哪几圈往返织没看清：包里全部记成圈织${note}，请确认。`);
+    else if (v === '无') { if (st.turnNoted) issues.push(`图解可能提到引返或往返，但没认出是「${name}」的哪几圈：包里全部记成圈织${note}，请确认。`); }
+    else {
+      const spans = v.split(/[,，、;；]+/).filter(Boolean).map(s => (s.match(/\d+/g) || []).map(Number));
+      if (!spans.every(s => (s.length === 1 || s.length === 2) && s[0] >= 1 && (s[1] ?? s[0]) >= s[0] && (s[1] ?? s[0]) <= grid.rows.length)) { ck.bad(turnId, `写圈号范围，如 1-6（在 1 到 ${grid.rows.length} 之间），或 无、看不清`); continue; }
+      for (const [from, to = from] of spans) {
+        core.setSides(piece, from, to, 'alt');
+        const open = Array.from({ length: to - from + 2 }, (_, i) => from + i).filter(n => n <= grid.rows.length);
+        piece.countOk = [...new Set([...(piece.countOk || []), ...open])].sort((x, y) => x - y);
+        piece.turns = [...(piece.turns || []), [from, to]];
+        issues.push(`「${name}」第 ${from === to ? from : `${from}–${to}`} 圈按往返织记（第 ${from} 圈正面起，一圈一换），第 ${ranges(open)} 圈的针数没法核对。这是看图答的，脚本核对不了，请确认。`);
+      }
+    }
+  }
+  ck.done();
+  if (again.length) {
+    st.needStart = [...new Set([...(st.needStart || []), ...again])];
+    say('分区和拼接缝对不上，多问一题（之前填的已保留）。');
+    return keepAnswers(ctx, a, () => askRing(ctx));
+  }
+  st.issues.push(...issues);
+  await askCounts(ctx);
+}
+
+// ---------- 第 6 步：针数对不上的行 ----------
 
 async function askCounts(ctx) {
   const { st, project, raster, dir } = ctx, qs = [];
   st.bad = [];
-  for (const piece of project.pieces) for (const r of core.checkCounts(project, piece)) if (!r.ok) st.bad.push({ piece: piece.id, name: piece.name, unit: piece.unit, ...r });
+  for (const piece of project.pieces) for (const r of core.checkCounts(project, piece)) if (!r.ok && !r.accepted) st.bad.push({ piece: piece.id, name: piece.name, unit: piece.unit, ...r });
   if (!st.bad.length) return askFinal(ctx);
   if (st.bad.length > 30) {
     st.issues.push(`有 ${st.bad.length} 行的针数和加减针符号对不上，多半是格子或行号整体错位，要人来看。`);
@@ -664,13 +794,13 @@ async function askCounts(ctx) {
   }
   for (const [i, r] of st.bad.entries()) {
     r.id = `N${i + 1}`;
-    r.image = await rowStrip(ctx, r, `step5-${r.id}.png`);
+    r.image = await rowStrip(ctx, r, `step6-${r.id}.png`);
     qs.push({
       id: r.id, 问题: `${r.name}第 ${r.row} ${r.unit}有 ${r.count} 针，比上一${r.unit}${r.delta >= 0 ? '多' : '少'} ${Math.abs(r.delta)} 针，可是这一${r.unit}的加减针符号合计 ${r.expect >= 0 ? '+' : ''}${r.expect}。图上是不是真的这样`, 看图: r.image,
       写法: '每一格上面是原图、下面是脚本认的，格子上标了列号。有认错的格子：写 {"列":[5],"应为":"S3"}（应为：图例编号，或 图外）。逐格看过、脚本没有认错：写「没认错」。看不清写「看不清」', 回答: '',
     });
   }
-  await ask(ctx, 5, '查针数：这些行的针数和加减针对不上', qs);
+  await ask(ctx, 6, '查针数：这些行的针数和加减针对不上', qs);
 }
 
 /** 一行和它的上一行：原图在上、识别结果在下，标列号；太宽时折行。 */
@@ -733,15 +863,13 @@ async function doneCounts(ctx) {
         core.setCells(cell.b, cell.k, cell.col, code); fixed++;
       }
     } else if (/^没认错/.test(String(v ?? '').trim())) same.push(r);
-    else if (isUnsure(v)) st.issues.push(`${r.name}第 ${r.row} ${r.unit}针数对不上，看不清哪一格错。`);
+    else if (isUnsure(v)) (st.countUnsure ||= []).push({ name: r.name, unit: r.unit, row: r.row });
     else ck.bad(r.id, '要写 {"列":[…],"应为":"…"}、没认错 或 看不清');
   }
   ck.done();
   for (const r of same) { const p = project.pieces.find(p => p.id === r.piece); p.countOk = [...new Set([...(p.countOk || []), r.row])].sort((x, y) => x - y); }
-  if (same.length) {
-    const byName = Map.groupBy(same, r => r.name);
-    for (const [name, list] of byName) st.issues.push(`${name}第 ${ranges(list.map(r => r.row))} ${list[0].unit}：格子看过没认错，但针数和加减针符号对不上。可能是引返、另外起针或挑针，要人确认这几${list[0].unit}怎么织、哪几${list[0].unit}是往返织的。`);
-  }
+  // 问过两轮也只在最后记一遍。
+  (st.countSame ||= []).push(...same.map(r => ({ name: r.name, unit: r.unit, row: r.row })));
   if (fixed) {
     const left = project.pieces.flatMap(p => core.checkCounts(project, p).filter(r => !r.ok && !r.accepted).map(r => `${p.name}第 ${r.row} ${p.unit}`));
     if (left.length && !st.countRetry) { st.countRetry = true; say(`改了 ${fixed} 格，还有 ${left.length} 行对不上。`); return askCounts(ctx); }
@@ -756,7 +884,15 @@ export function ranges(list) {
   return out.map(([a, b]) => (a === b ? a : `${a}–${b}`)).join('、');
 }
 
-// ---------- 第 6 步：核对 ----------
+/** 针数对不上的行，每个部件合成一条。 */
+function countIssues(project, list, what) {
+  return [...Map.groupBy(list || [], r => r.name)].map(([name, rows]) => {
+    const u = rows[0].unit, ringAs = u === '圈' && !project.pieces.find(p => p.name === name)?.turns;
+    return `${name}第 ${ranges([...new Set(rows.map(r => r.row))])} ${u}针数和加减针符号对不上：${what}${ringAs ? '包里这几圈记成圈织。' : ''}`;
+  });
+}
+
+// ---------- 第 7 步：核对 ----------
 
 async function askFinal(ctx) {
   const { st, project, raster, dir } = ctx, qs = [];
@@ -773,13 +909,13 @@ async function askFinal(ctx) {
     g.fillStyle = '#0050c8'; g.font = '24px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
     g.fillText(`→ ${core.codeName(project, s.code)}${span > 1 ? `（${span} 格）` : ''}`, 760, y + CH / 2);
   }
-  const legendCheck = await savePng(dir, 'step6-legend.png', canvas);
+  const legendCheck = await savePng(dir, 'step7-legend.png', canvas);
   qs.push({ id: '图例对照', 问题: '每一行，左边印的针法名字和右边蓝字是不是同一种针法（左右、几针都要一样）', 看图: legendCheck, 写法: '都一样写「对」；有不一样的写出编号，如「S4 不对」', 回答: '' });
   for (const c of kept(st)) {
-    c.checkImage = await sideBySide(ctx, c, `step6-check-${c.id}.png`);
+    c.checkImage = await sideBySide(ctx, c, `step7-check-${c.id}.png`);
     qs.push({ id: `核对${c.id}`, 问题: `图${c.id}（${c.piece}）挑了几处，每处左边原图、右边脚本认的结果。符号和位置是不是都一样`, 看图: c.checkImage, 写法: '都一样写「对」；不一样写出哪一处、哪里不同，如「第2处 右边多了一列」', 回答: '' });
   }
-  await ask(ctx, 6, '最后核对', qs);
+  await ask(ctx, 7, '最后核对', qs);
 }
 
 /** 四处局部：左原图右结果，挑符号种类多的地方。 */
@@ -849,10 +985,20 @@ async function doneFinal(ctx) {
     else if (!/^(都?对|都?一样|一致|是)[。.]?$/.test(v)) found.push(`${id}：${v}`);
   }
   ck.done();
-  const issues = [...st.issues, ...found.map(f => `核对时发现不一样 —— ${f}`)];
+  const issues = [...st.issues,
+    ...countIssues(project, st.countSame, '格子看过没认错。可能是引返、另外起针或挑针，要人确认这几行怎么织。'),
+    ...countIssues(project, st.countUnsure, '看不清哪一格错。'),
+    ...found.map(f => `核对时发现不一样 —— ${f}`)];
   if (!st.countsOpen) for (const p of project.pieces) {
     const left = core.checkCounts(project, p).filter(r => !r.ok && !r.accepted).map(r => r.row);
     if (left.length && !issues.some(s => s.includes(p.name) && /对不上/.test(s))) issues.push(`${p.name}第 ${ranges(left)} ${p.unit}针数对不上。`);
+  }
+
+  // 定好的圈起点和分区放到部件上（之后不再按图块改格子）；拼合出来的图块名分区不写进包里。
+  for (const piece of project.pieces) {
+    const ring = st.ring?.[piece.id];
+    if (ring) { piece.ringStart = ring.k; piece.zones = ring.zones; }
+    else if (core.composeGrid(project, piece).lanes.length > 1) piece.zones = [];
   }
 
   // 每行做法由格子算出来。
@@ -864,7 +1010,9 @@ async function doneFinal(ctx) {
     });
     const unknown = grid.rows.join('').split(core.UNKNOWN).length - 1;
     if (unknown && !issues.some(s => /没认|看不清|图例没写/.test(s))) issues.push(`${piece.name}有 ${unknown} 格没认出来。`);
-    if (piece.unit === '圈') piece.notes = ['圈织：每圈都从右往左看图。'];
+    if (piece.unit === '圈') piece.notes = piece.turns
+      ? [`圈织，但第 ${piece.turns.map(([x, y]) => (x === y ? x : `${x}–${y}`)).join('、')} 圈往返织（引返）：正面行从右往左看图，反面行从左往右看图。其余每圈从右往左看图。`]
+      : ['圈织：每圈都从右往左看图。'];
     else piece.notes = ['往返织：正面行从右往左看图，反面行从左往右看图；格子画的是正面看到的样子。'];
   }
 
@@ -917,7 +1065,7 @@ export function selfCheck(project, pack) {
 
 // ---------- 入口 ----------
 
-const DONE = { 1: doneLook, 2: doneRead, 3: doneMeaning, 4: doneCells, 5: doneCounts, 6: doneFinal };
+const DONE = { 1: doneLook, 2: doneRead, 3: doneMeaning, 4: doneCells, 5: doneRing, 6: doneCounts, 7: doneFinal };
 
 export async function run(argv) {
   const pos = [], opt = {};
