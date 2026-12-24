@@ -788,7 +788,8 @@ async function askCounts(ctx) {
   for (const piece of project.pieces) for (const r of core.checkCounts(project, piece)) if (!r.ok && !r.accepted) st.bad.push({ piece: piece.id, name: piece.name, unit: piece.unit, ...r });
   if (!st.bad.length) return askFinal(ctx);
   if (st.bad.length > 30) {
-    st.issues.push(`有 ${st.bad.length} 行的针数和加减针符号对不上，多半是格子或行号整体错位，要人来看。`);
+    const where = [...new Set(st.bad.map(r => r.name))].map(n => `「${n}」第 ${ranges(st.bad.filter(r => r.name === n).map(r => r.row))} ${st.bad.find(r => r.name === n).unit}`).join('；');
+    st.issues.push(`有 ${st.bad.length} 行的针数和加减针符号对不上（${where}），多半是格子或行号整体错位，要人来看。`);
     st.countsOpen = true;
     return askFinal(ctx);
   }
