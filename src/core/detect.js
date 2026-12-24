@@ -231,6 +231,39 @@ function labelSpots(img, m, X, Y) {
   return out;
 }
 
+/**
+ * 灰底、色底的图例框：框线和底色太接近，细线检测看不见。
+ * 同一列已经找到的框往上下按同样的间距找：整块不是纸色、左右两边是纸色的，也算一个。
+ */
+function filledBoxes(img, found) {
+  const { data, w, h } = img, out = [];
+  const lum = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= w || y >= h) return 255; const p = (y * w + x) * 4; return Math.min(data[p], data[p + 1], data[p + 2]); };
+  const share = (x0, y0, x1, y1, test) => { let n = 0, hit = 0; for (let j = 0.15; j < 0.9; j += 0.1) for (let i = 0.15; i < 0.9; i += 0.1) { n++; if (test(lum(x0 + (x1 - x0) * i, y0 + (y1 - y0) * j))) hit++; } return hit / n; };
+  const columns = [];
+  for (const b of found) { const c = columns.find(c => Math.abs(c[0].x - b.x) < b.h * 0.3); c ? c.push(b) : columns.push([b]); }
+  for (const col of columns) {
+    if (col.length < 2) continue;
+    col.sort((a, b) => a.y - b.y);
+    const gaps = col.slice(1).map((b, i) => b.y - col[i].y), pitch = Math.min(...gaps);
+    const one = col.reduce((a, b) => (b.w < a.w ? b : a));
+    const paper = lum(one.x - one.h * 0.3, one.y + one.h / 2);
+    const filled = y => {
+      const inside = share(one.x, y, one.x + one.w, y + one.h, v => v < paper - 30);
+      const beside = share(one.x - one.h * 0.45, y, one.x - one.h * 0.15, y + one.h, v => v > paper - 15);
+      const above = share(one.x, y - one.h * 0.4, one.x + one.w, y - one.h * 0.15, v => v > paper - 15);
+      return inside > 0.85 && beside > 0.9 && above > 0.9;
+    };
+    const have = y => [...col, ...out].some(b => Math.abs(b.y - y) < pitch * 0.5 && Math.abs(b.x - one.x) < one.h);
+    for (let y = col[0].y - pitch * 2; y <= col.at(-1).y + pitch * 3; y += pitch) {
+      if (have(y)) continue;
+      // 预测位置可能差几个像素：在附近找整块最实的那一处。
+      const hit = [0, -1, 1, -2, 2, -3, 3].map(d => y + d).find(filled);
+      if (hit !== undefined) out.push({ x: one.x, y: hit, w: one.w, h: one.h, lines: 2 });
+    }
+  }
+  return out;
+}
+
 export function detectPage(img, { colored = false } = {}) {
   const masks = lineMasks(img, { colored });
   const { H, V, w } = masks;
@@ -281,6 +314,7 @@ export function detectPage(img, { colored = false } = {}) {
   const cell = charts[0] ? Math.min(charts[0].px, charts[0].py) : 0;
   const legend = boxes.filter(b => b.h >= Math.max(11, cell * 0.6) && b.h < Math.min(img.h / 8, 260))
     .filter((b, _, all) => all.some(o => o !== b && Math.abs(o.h - b.h) < b.h * 0.15 && (Math.abs(o.x - b.x) < b.h * 0.6 || Math.abs(o.y - b.y) < b.h * 0.6)));
+  legend.push(...filledBoxes(img, legend));
   legend.sort((a, b) => Math.abs(a.x - b.x) > a.h * 2 ? a.x - b.x : a.y - b.y);
   return { charts, boxes: legend, minLen: masks.L };
 }

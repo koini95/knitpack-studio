@@ -15,8 +15,11 @@ const isNum = v => typeof v === 'number' && Number.isFinite(v);
 const isStr = v => typeof v === 'string';
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
 
+// App 能读进去，但总行数是 0、没有逐行做法，计行用不了，所以按错误算；Studio 仍允许打开这种包来补。
+const NO_ROWS = '没有行组：App 里总行数是 0，没有逐行做法';
+
 /**
- * 按 App 的解码规则校验。errors：App 会拒绝导入（解码失败或 read() 的 guard 不过）；
+ * 按 App 的解码规则校验。errors：App 会拒绝导入（解码失败或 read() 的 guard 不过），或导进去用不了；
  * warnings：能导入但会出问题（行号不连续、图解图片缺失等）。
  */
 export function validateKnitpack(pack) {
@@ -55,6 +58,7 @@ export function validateKnitpack(pack) {
       if (!Array.isArray(piece.notes) || !piece.notes.every(isStr)) E(`${pp}.notes`, '必填字符串数组（可为空）');
       if (!Array.isArray(piece.rows)) return E(`${pp}.rows`, '必填数组');
       piece.rows.forEach((row, ri) => checkRow(row, `${pp}.rows[${ri}]`, E));
+      if (!piece.rows.length) E(`${pp}.rows`, NO_ROWS);
       if (piece.rows.every(r => isObj(r) && isInt(r.from) && isInt(r.to))) {
         for (const msg of checkRows(piece.rows)) W(`${pp}.rows`, msg);
       }
@@ -225,8 +229,8 @@ export async function exportKnitpack(project, env, opts = {}) {
  * 部件的 chart/cable 等字段原样存进 piece.extra，相关图片存进 project.packImages，再导出时保留。
  */
 export function importKnitpack(pack) {
-  const v = validateKnitpack(pack);
-  if (!v.ok) throw new Error('不是有效的 .knitpack：\n' + v.errors.slice(0, 10).join('\n'));
+  const errors = validateKnitpack(pack).errors.filter(e => !e.endsWith(NO_ROWS));
+  if (errors.length) throw new Error('不是有效的 .knitpack：\n' + errors.slice(0, 10).join('\n'));
   const project = createProject({ name: pack.name, author: pack.author, source: pack.source || '', gauge: pack.gauge });
   if (pack.id) project.meta.id = pack.id;
   if (pack.stitchGauge) project.meta.stitchGauge = pack.stitchGauge;

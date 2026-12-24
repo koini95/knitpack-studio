@@ -13,7 +13,7 @@ import { getSource } from './model.js';
 
 const N = 16;        // 每格归一后的边长
 const EDGE = 2;      // 贴边这么多不看（格线）
-const BLANK = 0.012; // 墨迹占比低于它算空白
+const BLANK = 0.006; // 墨迹占比低于它算空白（细线的「一」墨量只有 0.01 左右，阈值再高会和下针分不开）
 const MIN_NCC = 0.45;
 
 /** 一段格子（span 格宽）的特征。 */
@@ -238,7 +238,8 @@ function classifyOne(f, blanks, inks) {
   }).sort((a, b) => a.d - b.d);
   const second = rank.find(r => r.code !== rank[0].code);
   const blankConf = clamp(1 - rank[0].d) * clamp(0.4 + ((second?.d ?? 2) - rank[0].d) * 1.5);
-  if (rank[0].code === NO_STITCH && f.lines <= 3) return { code: NO_STITCH, conf: f.amount < BLANK ? blankConf : blankConf * 0.8, score: 1 };
+  // 有笔画的格子不能只因为格线没认全就当成图形外：图例里没有空白样本时，这里会把整排符号吞掉。
+  if (rank[0].code === NO_STITCH && f.lines <= 3 && (f.amount < BLANK || (f.lines <= 2 && !inks.some(s => inkScore(f, s) >= MIN_NCC)))) return { code: NO_STITCH, conf: f.amount < BLANK ? blankConf : blankConf * 0.7, score: 1 };
   if (f.amount < BLANK) return { code: rank[0].d > 1.5 ? UNKNOWN : rank[0].code, conf: blankConf, score: 1, blank: true };
   // 有墨迹
   const byCode = new Map();

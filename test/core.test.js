@@ -98,6 +98,9 @@ test('校验器拒绝 App 解不了的包', () => {
   assert.ok(!core.validateKnitpack(bad4).ok, '空部件');
   const bad5 = structuredClone(ok); bad5.sizes[0].pieces[0].rows[0].from = 1.5;
   assert.ok(!core.validateKnitpack(bad5).ok, '非整数行号');
+  const bad6 = structuredClone(ok); bad6.sizes[0].pieces[0].rows = [];
+  assert.ok(!core.validateKnitpack(bad6).ok, '没有行组');
+  assert.equal(core.importKnitpack(bad6).project.pieces.length, 1, 'Studio 仍能打开来补');
 });
 
 // 可选：用真实的 Sandok 包回归（设 KNITPACK_SAMPLE=路径）。
@@ -184,7 +187,8 @@ test('识别合成图：横放、水印、红黑符号、图形外、三格交�
 });
 
 test('App 不认识的代码、未识别的格子会提醒', () => {
-  const pack = { format: 'knitpack', version: 2, id: 'x', name: 'n', author: '', gauge: '', images: {}, sizes: [{ name: 'M', pieces: [{ name: 'a', unit: '行', notes: [], rows: [{ from: 1, to: 1, text: 't', tags: [] }], grid: { width: 4, rows: ['kCCC'], sides: 'R' } }] }] };
+  const pack = { format: 'knitpack', version: 2, id: 'x', name: 'n', author: '', gauge: '', images: {}, sizes: [{ name: 'M', pieces: [{ name: 'a', unit: '行', notes: [], rows: [{ from: 1, to: 1, text: 't', tags: [] }], grid: { width: 4, rows: ['kCz' + core.UNKNOWN], sides: 'R' } }] }] };
   const v = core.validateKnitpack(pack);
-  assert.ok(v.ok && v.warnings.some(w => w.includes('「C」')));
+  assert.ok(v.ok && v.warnings.some(w => w.includes('「z」')) && !v.warnings.some(w => w.includes('「C」')));
+  assert.ok(v.warnings.some(w => w.includes('未识别')));
 });

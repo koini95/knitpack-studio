@@ -324,7 +324,7 @@ async function askRead(ctx) {
   for (const [name, list] of multi) if (list.length > 1) {
     qs.push({
       id: `拼接 ${name}`, 问题: `「${name}」有 ${list.length} 块图：${list.map(c => '图' + c.id).join('、')}。把图转到第 1 行在最下面，几块从左到右是什么顺序`, 看图: st.pages.find(p => p.no === list[0].no).image,
-      写法: '用逗号隔开，例如 B,A,C。看图上的「接上图」「接下图」：接上图的一边接在前一块后面。上下相接的几块按从下到上写', 回答: '',
+      写法: `用逗号隔开，把 ${list.map(c => c.id).join('、')} 各写一次。看图上的「接上图」「接下图」：接上图的一边接在前一块后面。上下相接的几块按从下到上写`, 回答: '',
     });
   }
   await ask(ctx, 2, '抄字：抄行号小图里的数字和图例的名字', qs);
@@ -407,6 +407,8 @@ async function doneRead(ctx) {
     const v = String(a.get(`拼接 ${name}`) ?? '').toUpperCase().split(/[,，、\s]+/).map(s => s.replace(/^图/, '')).filter(Boolean);
     if (v.length !== list.length || !list.every(c => v.includes(c.id))) { ck.bad(`拼接 ${name}`, `要把 ${list.map(c => c.id).join('、')} 各写一次，用逗号隔开`); continue; }
     for (const c of list) c.order = v.indexOf(c.id);
+    // 顺序填反了，格子、针数照样能过检查，结果却整块错位：永远要人确认。
+    st.issues.push(`「${name}」是 ${list.length} 块图按 ${[...list].sort((x, y) => x.order - y.order).map(c => '图' + c.id).join(' → ')} 拼的，这个顺序脚本核对不了，请对照图解确认。`);
   }
   ck.done();
   inheritFits(st);
@@ -817,9 +819,10 @@ async function overlay({ project, raster, dir }, c, name) {
   const S = Math.max(14, Math.min(30, Math.floor(7000 / Math.max(k.stitches, k.rows)))), M = 46;
   const { canvas, g } = await canvasOf(raster, k.stitches * S + M * 2, k.rows * S + 20);
   const yOf = r => 10 + (k.mirror ? r - 1 : k.rows - r) * S;
+  // 原图整块一次画完：逐格从整页画布上拷，几万格的图要十几分钟。
+  blit(g, pg, { x: k.x0, y: k.y0, w: k.x1 - k.x0, h: k.y1 - k.y0 }, M, 10, k.stitches * S, k.rows * S, core.symbolRotation(k));
   for (let r = 1; r <= k.rows; r++) {
     const row = k.mirror ? [...b.grid.rows[r - 1]].reverse().join('') : b.grid.rows[r - 1];
-    for (let j = 0; j < k.stitches; j++) blit(g, pg, core.gridCellRect(k, r, pageCol(b, j + 1)), M + j * S, yOf(r), S, S, core.symbolRotation(k));
     g.fillStyle = 'rgba(255,255,255,0.45)'; g.fillRect(M, yOf(r), k.stitches * S, S);
     for (const q of core.glyphRuns(row, project)) {
       if (q.code === ' ') continue;

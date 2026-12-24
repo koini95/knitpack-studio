@@ -215,7 +215,7 @@ $('#export').addEventListener('click', async () => {
     const pack = await core.exportKnitpack(P(), { raster, getSourceBytes: raster.getSourceBytes }, { onProgress: m => status(m + '…') });
     const v = core.validateKnitpack(pack);
     if (!v.ok) {
-      dialog({ title: '没导出：App 读不了', html: list(v.errors) });
+      dialog({ title: '没导出：App 里用不了', html: list(v.errors) });
       return;
     }
     const json = JSON.stringify(pack);
